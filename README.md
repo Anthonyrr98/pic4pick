@@ -2,12 +2,13 @@
 
 **English** | [简体中文](./README.zh-CN.md)
 
-Pic4Pick is the photography archive behind **Light of Anthony**. Browse the
-collection on the web or in **见远方**, the native SwiftUI app for iPhone.
-Both clients offer a photo gallery, map-based discovery, and detailed photo metadata.
-The web app also handles uploads, review, and collection management.
+Pic4Pick is the photography archive behind **Light of Anthony**. The web
+gallery and **见远方** for iPhone share a collection of digital and film
+photographs. Browse by location, explore city albums on the map, and see where
+and how each photo was taken. The web admin handles uploads, review, and collection
+management.
 
-[Explore the web gallery](https://pic.rlzhao.com) · [iPhone app and build guide](./ios/README.md)
+[Open the web gallery](https://pic.rlzhao.com) · [iPhone build and installation](./ios/README.md) · [Local development](#local-development)
 
 ![Light of Anthony desktop gallery and 见远方 iPhone gallery home screens side by side](./docs/images/pic4pick-homepages.webp)
 
@@ -41,13 +42,14 @@ The web app also handles uploads, review, and collection management.
 
 | Layer | Technology |
 | --- | --- |
-| Web | React 19, Vite 7, JavaScript / TypeScript, React Router, i18next, GSAP |
+| Web | React 19, Vite 7, JavaScript / TypeScript, React Router, GSAP |
 | iOS | SwiftUI, UIKit, Metal, Core Motion |
-| Maps | MapLibre GL, AMap Web API |
+| WeChat Mini Program | Taro 4.3, React 18, TypeScript |
+| Maps | Mapbox GL JS, MapLibre GL JS, AMap Web API, and WeChat native maps |
 | Image metadata | exifr |
 | Database | Supabase Postgres, PostgREST, RLS |
 | Backend | Node.js, Express 5, Sharp, Multer, JWT, Nodemailer |
-| Spatial scenes | SharpDepth + UniDepth GPU worker, WebGL depth reprojection |
+| Spatial scenes | SharpDepth + UniDepth GPU worker, WebGL on the web, Metal on iOS |
 | Image storage | Aliyun OSS |
 | Frontend hosting | Beijing Aliyun OSS + CDN; GitHub Pages backup |
 | Backend hosting | Render |
@@ -70,10 +72,10 @@ Browser
 Owner's GPU worker → Supabase job queue → SharpDepth + UniDepth → private OSS
 ```
 
-The public application uses a Supabase publishable/anon key to read approved,
-visible photographs. Every privileged write is routed through the Render API.
-The `SUPABASE_SERVICE_ROLE_KEY` and Aliyun OSS credentials never reach the
-browser.
+The web, iPhone, and WeChat clients use a Supabase publishable or anon key to read
+approved, visible photographs. The Render API handles likes, privileged writes,
+uploads, and signed depth URLs. The backend holds the Supabase service-role key
+and Aliyun OSS credentials.
 
 ## Repository Structure
 
@@ -142,6 +144,9 @@ VITE_AMAP_KEY=
 VITE_AMAP_WEB_KEY=
 VITE_AMAP_SECURITY_JS_CODE=
 VITE_AMAP_WEB_SERVICE_KEY=
+
+# Optional public token for Mapbox Light in Discover
+VITE_MAPBOX_PUBLIC_TOKEN=
 
 # Enable only when OSS media must be proxied through the backend
 VITE_USE_OSS_MEDIA_PROXY=false
@@ -310,20 +315,27 @@ The worker needs a separately prepared Python environment and model weights;
 `npm ci` alone does not install them. See [Spatial scenes](./docs/spatial-scenes.md)
 for migrations, runtime paths, model licenses, and worker operation.
 
+## iPhone App
+
+**见远方** runs on iOS 17 or later. It includes a searchable gallery, city
+collections, full-screen photo browsing with swipe and zoom, and a scrollable
+panel for location and EXIF details. It also supports on-device favorites,
+synced likes, and Metal spatial scenes that respond to tilt and touch.
+
+The device build uses development signing. The provisioning profile must include
+each iPhone that will install the IPA. The iOS guide covers WSL and xtool device
+builds as well as the macOS archive workflow for App Store Connect.
+[iOS build and installation guide](./ios/README.md)
+
 ## WeChat Mini Program — In Development
 
-The [WeChat Mini Program](./miniapp/README.md) is a separate client built with
-Taro 4.3, React 18, and TypeScript. It uses the business logic in `packages/shared/`.
+The Mini Program shares photo and map logic from `packages/shared/`. Its
+simulator checks cover gallery browsing, photo details, discovery on the native
+map, and spatial scenes. Device testing, authenticated admin workflows, uploads,
+and production domain setup are pending. [Mini Program guide](./miniapp/README.md)
 
-The implementation covers gallery browsing, themes, details, native-map
-exploration, admin workflows, and a spatial Canvas. Simulator checks have
-covered the public gallery, details, map transitions, and spatial rendering.
-Full device testing, authenticated admin writes/uploads, production domain
-configuration, and complete visual/function acceptance remain in progress.
-
-The backend already includes WeChat-compatible `POST /api/photos/:id/likes` and
-`POST /api/admin/photos/:id/update` routes alongside the web client's PATCH
-routes. The mini program is not yet a published release.
+The API provides WeChat-compatible `POST /api/photos/:id/likes` and
+`POST /api/admin/photos/:id/update` routes alongside the web client's PATCH routes.
 
 ## Available Commands
 
@@ -334,6 +346,7 @@ routes. The mini program is not yet a published release.
 | `npm run dev` | Start the Vite development server |
 | `npm run build` | Create a production build |
 | `npm run preview` | Preview the production build locally |
+| `npm run check` | Run lint, type checks, unit tests, and an in-memory web production build |
 | `npm run lint` | Run ESLint |
 | `npm run test:ui` | Run Playwright UI regression tests |
 | `npm run test:themes` | Check theme switching, persistence, and layout |
@@ -367,11 +380,12 @@ they use `http://127.0.0.1:5173` by default (`UI_BASE_URL` can override it).
 The basic UI suite needs visible gallery photos. Spatial UI fixtures check
 precomputed results; they do not validate GPU inference.
 
-Run checks appropriate to your changes:
+`npm run check` is the repository-wide check. Install dependencies in the root,
+`server/`, and `miniapp/` before running it.
+
+Run browser and dependency checks as needed.
 
 ```bash
-npm run lint
-npm run build
 npm run test:ui
 npm run test:themes
 npm run test:maps
@@ -409,10 +423,12 @@ GitHub Actions secrets:
 - `VITE_SUPABASE_ANON_KEY`
 - `VITE_API_BASE_URL`
 - The required `VITE_AMAP_*` map credentials
+- Optional: `VITE_MAPBOX_PUBLIC_TOKEN` for the Discover map
 - Optional: `VITE_USE_OSS_MEDIA_PROXY`
 
-Map appearance is controlled by repository variables `VITE_MAP_STYLE_PRESET`
-and `VITE_AMAP_MAP_STYLE`; the current workflows enable the AMap JS SDK.
+The Discover map tries Mapbox Light when a public token is configured. The AMap
+and MapLibre path uses the configured map preset. The frontend workflows set
+`VITE_MAP_STYLE_PRESET` and `VITE_AMAP_MAP_STYLE` and enable the AMap JS SDK.
 
 The custom domain is configured by [`public/CNAME`](./public/CNAME).
 
@@ -438,6 +454,7 @@ The optional like-email feature also requires backend SMTP credentials; see
 | Guide | Contents |
 | --- | --- |
 | [iPhone app](./ios/README.md) | Native gallery, build, installation, and release |
+| [WeChat Mini Program](./miniapp/README.md) | Local development, simulator, and platform configuration |
 | [Global themes](./docs/global-themes.md) | Paper Gallery, Warm Analog, persistence, and animation |
 | [Spatial scenes](./docs/spatial-scenes.md) | GPU jobs, private depth storage, signed URLs, and model runtime |
 | [Aliyun frontend deployment](./docs/aliyun-frontend-deployment.md) | OSS + CDN setup, publishing, and rollback |

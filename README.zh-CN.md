@@ -2,9 +2,9 @@
 
 [English](./README.md) | **简体中文**
 
-Pic4Pick 是 **Light of Anthony** 的摄影档案。网页和 SwiftUI 原生 iPhone App **「见远方」** 都可以浏览作品、在地图上探索拍摄地点并查看照片参数。上传、审核和作品管理集中在网页后台。
+Pic4Pick 是 **Light of Anthony** 的摄影档案。网页图库和 iPhone App **「见远方」** 共享同一套数码与胶片作品。你可以按地点浏览、在地图上打开城市作品集，也可以查看每张照片的拍摄位置和参数。上传、审核和作品管理集中在网页后台。
 
-[打开网页图库](https://pic.rlzhao.com) · [iPhone App 与构建指南](./ios/README.md)
+[打开网页图库](https://pic.rlzhao.com) · [iPhone 构建与安装](./ios/README.md) · [本地开发](#本地开发)
 
 ![Light of Anthony 网页图库与「见远方」iPhone 图库的首页截图](./docs/images/pic4pick-homepages.webp)
 
@@ -38,13 +38,14 @@ Pic4Pick 是 **Light of Anthony** 的摄影档案。网页和 SwiftUI 原生 iPh
 
 | 层级 | 技术 |
 | --- | --- |
-| 网页 | React 19、Vite 7、JavaScript / TypeScript、React Router、i18next、GSAP |
+| 网页 | React 19、Vite 7、JavaScript / TypeScript、React Router、GSAP |
 | iOS | SwiftUI、UIKit、Metal、Core Motion |
-| 地图 | MapLibre GL、高德地图 Web API |
+| 微信小程序 | Taro 4.3、React 18、TypeScript |
+| 地图 | Mapbox GL JS、MapLibre GL JS、高德地图 Web API、微信原生地图 |
 | 图片元数据 | exifr |
 | 数据库 | Supabase Postgres、PostgREST、RLS |
 | 后端 | Node.js、Express 5、Sharp、Multer、JWT、Nodemailer |
-| 空间场景 | SharpDepth + UniDepth GPU worker、WebGL 景深重投影 |
+| 空间场景 | SharpDepth + UniDepth GPU worker、网页 WebGL、iOS Metal |
 | 图片存储 | 阿里云 OSS |
 | 前端托管 | 阿里云北京 OSS + CDN；GitHub Pages 备用 |
 | 后端托管 | Render |
@@ -67,9 +68,8 @@ Browser
 Owner's GPU worker → Supabase job queue → SharpDepth + UniDepth → private OSS
 ```
 
-公开页面使用 Supabase publishable/anon key 读取已审核且未隐藏的作品。
-所有管理写操作均通过 Render 后端完成，`SUPABASE_SERVICE_ROLE_KEY`
-和阿里云 OSS AccessKey 不会发送到浏览器。
+网页、iPhone 和微信小程序使用 Supabase publishable 或 anon key 读取已审核且未隐藏的作品。
+Render API 负责点赞、管理写操作、上传和签发景深链接。Supabase 服务角色密钥与阿里云 OSS 凭据由后端持有。
 
 ## 目录结构
 
@@ -136,6 +136,9 @@ VITE_AMAP_KEY=
 VITE_AMAP_WEB_KEY=
 VITE_AMAP_SECURITY_JS_CODE=
 VITE_AMAP_WEB_SERVICE_KEY=
+
+# 可选，用于发现页的 Mapbox Light 底图
+VITE_MAPBOX_PUBLIC_TOKEN=
 
 # OSS 图片无法直接访问时可启用后端媒体代理
 VITE_USE_OSS_MEDIA_PROXY=false
@@ -262,13 +265,17 @@ npx supabase db advisors --linked --type performance
 
 这是一张照片的 2.5D 效果，无法还原被遮挡的背景。worker 需要单独准备 Python 环境和模型权重，单独执行 `npm ci` 不会安装它们。数据库迁移、运行环境、模型许可及启动方式见[空间场景说明](./docs/spatial-scenes.md)。
 
-## 微信小程序：开发中
+## iPhone App
 
-[微信小程序](./miniapp/README.md) 是基于 Taro 4.3、React 18 和 TypeScript 的独立客户端，复用 `packages/shared/` 中的业务逻辑。
+**「见远方」** 支持 iOS 17 及以上版本。App 提供图库搜索、城市作品集与全屏浏览，可滑动翻页、捏合缩放，并在可滚动的信息面板里查看拍摄地点和 EXIF。还支持本机收藏、同步点赞，以及通过倾斜或触摸查看 Metal 空间场景。
 
-当前实现涵盖图库、主题、详情、原生地图发现、管理流程与空间 Canvas。已开展公开图库、详情、地图切换和空间渲染的模拟器验证；完整真机测试、管理员认证后的读写及上传、正式域名配置与完整功能和视觉验收仍在进行。
+真机测试包采用开发签名。每台需要安装 IPA 的 iPhone 都必须包含在描述文件内。构建指南涵盖 WSL 与 xtool 真机安装，以及在 macOS 上归档并准备 App Store Connect 分发的流程。[iOS 构建与安装指南](./ios/README.md)
 
-后端已提供兼容微信的 `POST /api/photos/:id/likes` 和 `POST /api/admin/photos/:id/update`，保留网页使用的 PATCH 接口。小程序目前尚未正式发布。
+## 微信小程序（开发中）
+
+小程序复用 `packages/shared/` 中的照片和地图逻辑。已在模拟器验证公开图库、照片详情、原生地图发现和空间场景。真机测试、认证后的管理与上传流程、生产域名配置仍待完成。[微信小程序指南](./miniapp/README.md)
+
+后端提供兼容微信的 `POST /api/photos/:id/likes` 和 `POST /api/admin/photos/:id/update`，网页继续使用 PATCH 接口。
 
 ## 可用命令
 
@@ -279,6 +286,7 @@ npx supabase db advisors --linked --type performance
 | `npm run dev` | 启动 Vite 开发服务器 |
 | `npm run build` | 生成生产构建 |
 | `npm run preview` | 本地预览生产构建 |
+| `npm run check` | 运行 lint、类型检查、单元测试和网页生产构建验证 |
 | `npm run lint` | 运行 ESLint |
 | `npm run test:ui` | 运行 Playwright UI 回归 |
 | `npm run test:themes` | 验证主题切换、偏好保存与布局 |
@@ -307,11 +315,11 @@ npx supabase db advisors --linked --type performance
 
 首次使用 Playwright 时运行 `npx playwright install chromium` 安装 Chromium。浏览器回归前，先在另一个终端启动 `npm run dev`；默认访问 `http://127.0.0.1:5173`，可用 `UI_BASE_URL` 覆盖。基础 UI 回归需要图库中有可见照片。空间 UI 测试使用受控预计算结果，不验证真实 GPU 推理。
 
-根据改动范围运行相应检查：
+在根目录、`server/` 和 `miniapp/` 安装依赖后，可以运行 `npm run check` 做全仓库检查。
+
+按需运行浏览器回归和依赖检查。
 
 ```bash
-npm run lint
-npm run build
 npm run test:ui
 npm run test:themes
 npm run test:maps
@@ -341,9 +349,10 @@ UI 回归覆盖图库加载、键盘灯箱、横竖图比例、iPad 布局、手
 - `VITE_SUPABASE_ANON_KEY`
 - `VITE_API_BASE_URL`
 - 地图功能所需的 `VITE_AMAP_*`
+- 可选的 `VITE_MAPBOX_PUBLIC_TOKEN`，用于发现页地图
 - 可选的 `VITE_USE_OSS_MEDIA_PROXY`
 
-地图外观通过仓库变量 `VITE_MAP_STYLE_PRESET` 和 `VITE_AMAP_MAP_STYLE` 配置；当前工作流启用高德 JS SDK。
+配置公开令牌后，发现页会优先尝试 Mapbox Light。高德和 MapLibre 路径使用配置的地图预设。前端工作流设置 `VITE_MAP_STYLE_PRESET` 和 `VITE_AMAP_MAP_STYLE`，并启用高德 JS SDK。
 
 自定义域名由 [`public/CNAME`](./public/CNAME) 管理。
 
@@ -367,6 +376,7 @@ Render 使用 `/api/health` 进行健康检查，并在 `main` 更新后自动�
 | 文档 | 内容 |
 | --- | --- |
 | [iPhone App](./ios/README.md) | 原生图库、构建、安装与发布 |
+| [微信小程序](./miniapp/README.md) | 本地开发、模拟器与平台配置 |
 | [全局主题](./docs/global-themes.md) | 纸白画廊、暖调胶片、偏好保存与动效 |
 | [空间场景](./docs/spatial-scenes.md) | GPU 队列、私有景深存储、签名链接与模型环境 |
 | [阿里云前端部署](./docs/aliyun-frontend-deployment.md) | OSS + CDN 配置、发布与回退 |
