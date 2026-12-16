@@ -17,6 +17,7 @@ export const STORAGE_KEYS = {
   
   // 用户点赞的作品 ID 列表
   LIKED_PHOTOS: 'camarts_liked_photos',
+  PENDING_LIKE_PREFIX: 'pic4pick_like_pending_v2:',
   
   // 当前激活的视图（gallery-view | explore-view）
   ACTIVE_VIEW: 'camarts_active_view',

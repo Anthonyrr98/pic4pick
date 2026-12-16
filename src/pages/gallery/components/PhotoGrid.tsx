@@ -7,6 +7,7 @@ import { GalleryPhoto } from '../utils/photoDataUtils';
 import { handleError, ErrorType } from '../../../utils/errorHandler';
 import { getPreviewMediaFallbackUrls, getPreviewMediaSrcSet, getPreviewMediaUrl } from '../../../utils/urlUtils';
 import { FilmFrame } from './FilmFrame';
+import { getFilmStockFromPhoto } from '../../../utils/photoCategories';
 import { advanceImageFallback } from '../../../utils/imageFallback';
 import { usePhotoCardMotion } from '../../../hooks/usePhotoCardMotion';
 import { usePhotoGridEntry } from '../../../hooks/useGalleryEntryMotion';
@@ -71,25 +72,17 @@ const PhotoCard = memo(function PhotoCard({
     film: '胶片',
   };
 
+  const filmStock = getFilmStockFromPhoto(item);
   const formatBadgeText = (photo: GalleryPhoto) => {
     const mood = String(photo.mood || '').trim();
     const categoryLabel = categoryLabels[String(photo.category || '').trim()] || '';
 
     if (mood.toLowerCase().startsWith('film_stock:')) {
-      const filmStock = mood.slice('film_stock:'.length).trim();
       return filmStock || categoryLabel || '胶片';
     }
 
     if (mood && mood !== '未分类' && mood !== '原创作品') return mood;
     return categoryLabel || '未分类';
-  };
-
-  const filmStockLabel = (photo: GalleryPhoto) => {
-    if (photo.filmStock?.trim()) return photo.filmStock.trim();
-    const tag = String(photo.tags || '').split(',').map(tag => tag.trim())
-      .find(tag => tag.toLowerCase().startsWith('film_stock:'));
-    if (tag) return tag.slice('film_stock:'.length).trim() || '胶片';
-    return photo.category === 'film' ? formatBadgeText(photo) : '胶片';
   };
 
   const likeCount = typeof item.likes === 'number' ? item.likes : 0;
@@ -115,7 +108,7 @@ const PhotoCard = memo(function PhotoCard({
       aria-label={`查看作品：${item.title || '未命名照片'}`}
       style={{ ['--stagger' as any]: index }}
     >
-      <FilmFrame enabled={filmFrames} aspectRatio={photoAspect} filmStock={filmStockLabel(item)}>
+      <FilmFrame enabled={filmFrames} aspectRatio={photoAspect} filmStock={filmStock}>
       {item.image ? (
         <>
           <div
@@ -183,7 +176,7 @@ const PhotoCard = memo(function PhotoCard({
           {item.country || ''} {item.country && item.location ? '·' : ''} {item.location || ''}
         </span>
         <div className="film-print-meta">
-          <span className="film-print-stock">{filmStockLabel(item)}</span>
+          <span className="film-print-stock">{filmStock || (item.category === 'film' ? formatBadgeText(item) : '胶片')}</span>
           <span className="film-print-number" aria-label={`第 ${index + 1} 张`}>{String(index + 1).padStart(2, '0')}</span>
         </div>
         <button

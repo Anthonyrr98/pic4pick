@@ -6,6 +6,7 @@ import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSpatialOssClient, uploadSpatialDepth } from '../../server/spatialDepthStorage.js';
+import { cleanupOldDepths, downloadImage } from './worker-storage.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 // Existing server credentials stay in this local process, never in VITE_*.
@@ -89,73 +90,25 @@ async function infer(id, filename) {
     child.stdin.write(JSON.stringify({ id, path: filename }) + '\n', (error) => { if (error) pending?.reject(error); });
   });
 }
-const allowedHosts = new Set((process.env.SPATIAL_IMAGE_HOSTS || `${process.env.ALIYUN_OSS_BUCKET}.${process.env.ALIYUN_OSS_REGION}.aliyuncs.com`).split(',').map((s) => s.trim()));
-async function downloadImage(source) {
-  const parsed = new URL(source);
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || !allowedHosts.has(parsed.hostname)
-    || !/^\/(origin|ore|pic4pick)\//.test(parsed.pathname)) throw new Error('Image URL is outside configured photo storage');
-  const response = await fetch(parsed, { redirect: 'error', signal: AbortSignal.timeout(60_000) });
-  if (!response.ok || !/^image\//i.test(response.headers.get('content-type') || '')) throw new Error(`Photo read failed (${response.status})`);
-  if (Number(response.headers.get('content-length')) > 50 * 1024 * 1024) throw new Error('Photo exceeds 50 MiB');
-  const reader = response.body.getReader();
-  const chunks = [];
-  let bytes = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    bytes += value.byteLength;
-    if (bytes > 50 * 1024 * 1024) { await reader.cancel(); throw new Error('Photo exceeds 50 MiB'); }
-    chunks.push(Buffer.from(value));
-  }
-  return Buffer.concat(chunks);
-}
+// Use the SDK's normalized region for both "cn-beijing" and "oss-cn-beijing".
+const defaultHost = new URL(spatialOss.generateObjectUrl('origin/')).hostname;
+const allowedHosts = new Set((process.env.SPATIAL_IMAGE_HOSTS || defaultHost).split(',').map(s => s.trim().toLowerCase()));
 
-// The bucket is private. Collect only unreferenced, old objects; a newer upload
-// may be between Storage upload and the database commit and must be retained.
-async function cleanupOldDepths() {
-  const { data: rows, error } = await db.from('photo_spatial').select('depth_path');
-  if (error) throw new Error(error.message);
-  const referenced = new Set(rows.map((row) => row.depth_path).filter(Boolean));
-  // Keep legacy copies during migration. Only collect OSS objects older than
-  // the upload/commit window and outside every currently referenced generation.
-  let marker;
-  const staleKeys = [];
-  do {
-    const page = await spatialOss.list({ prefix: 'spatial-depth/', 'max-keys': 1000, marker });
-    for (const object of page.objects || []) {
-      const relative = object.name.slice('spatial-depth/'.length);
-      if (/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.png$/.test(relative)
-        && Date.now() - Date.parse(object.lastModified) > 3600_000 && !referenced.has(relative)) staleKeys.push(object.name);
-    }
-    marker = page.isTruncated ? page.nextMarker : undefined;
-  } while (marker);
-  for (const key of staleKeys) await spatialOss.delete(key);
-  if (staleKeys.length) log('Removed orphan OSS depth assets', { count: staleKeys.length });
-  for (let offset = 0;; offset += 100) {
-    const { data: folders, error: folderError } = await bucket.list('', { limit: 100, offset, sortBy: { column: 'name', order: 'asc' } });
-    if (folderError) throw new Error(folderError.message);
-    for (const folder of folders) {
-      if (!/^[a-f0-9-]{36}$/.test(folder.name)) continue;
-      const { data: objects, error: objectError } = await bucket.list(folder.name, { limit: 100 });
-      if (objectError) throw new Error(objectError.message);
-      const stale = objects.filter((item) => /^[a-f0-9-]{36}\.png$/.test(item.name)
-        && Date.now() - Date.parse(item.created_at) > 3600_000
-        && !referenced.has(`${folder.name}/${item.name}`)).map((item) => `${folder.name}/${item.name}`);
-      if (stale.length) {
-        const result = await bucket.remove(stale);
-        if (result.error) throw new Error(result.error.message);
-        log('Removed orphan depth assets', { count: stale.length });
-      }
-    }
-    if (folders.length < 100) break;
-  }
-}
 let lastCleanup = 0;
 try {
   log('Spatial worker started', { pid: process.pid });
   while (!stopped) {
     try {
-      if (Date.now() - lastCleanup > 3600_000) { await cleanupOldDepths(); lastCleanup = Date.now(); }
+      if (Date.now() - lastCleanup > 3600_000) {
+        try {
+          const removed = await cleanupOldDepths({ db, spatialOss, bucket });
+          if (removed.oss || removed.legacy) log('Removed orphan depth assets', removed);
+        } catch (error) {
+          // An unavailable inventory must not block inference or expose SDK credentials.
+          log('Depth cleanup incomplete; retrying next hour', { code: error.code || 'CleanupError' });
+        }
+        lastCleanup = Date.now();
+      }
       const job = await rpc('claim_spatial_job');
       if (!job) {
         if (child && Date.now() - lastJobAt > 60_000) { stopModel(); log('GPU model released while idle'); }
@@ -168,7 +121,7 @@ try {
       const start = Date.now();
       try {
         // Infer from the original; input normalization matches the comparison.
-        await writeFile(filename, await downloadImage(job.image_url));
+        await writeFile(filename, downloadImage(job.image_url, allowedHosts));
         const prediction = await infer(job.generation, filename);
         const png = Buffer.from(prediction.png, 'base64');
         if (png.length > 1048576) throw new Error('Depth result exceeds 1 MiB');

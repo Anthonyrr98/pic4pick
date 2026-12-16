@@ -35,21 +35,20 @@ export const calculateDistance = (
 };
 
 /**
- * 规范化经纬度：修正明显填反、越界的值
- * 中国境内常见情况：经度(70–140) > 纬度(15–55)
+ * 只有原纬度越界时才尝试交换，合法的高纬度坐标必须保持原样。
  */
 export const normalizeLngLat = (
   latitude: number | string | null | undefined,
   longitude: number | string | null | undefined
 ): { lat: number; lng: number } | null => {
+  if (latitude == null || longitude == null ||
+      (typeof latitude === 'string' && !latitude.trim()) ||
+      (typeof longitude === 'string' && !longitude.trim())) return null;
   let lat = Number(latitude);
   let lng = Number(longitude);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
 
-  // 纬经度列填反：纬度列出现东半球经度量级
-  if (lat > 60 && lng < 55) {
-    [lat, lng] = [lng, lat];
-  } else if (Math.abs(lat) > 90 && Math.abs(lng) <= 90) {
+  if (Math.abs(lat) > 90 && Math.abs(lng) <= 90) {
     [lat, lng] = [lng, lat];
   }
 

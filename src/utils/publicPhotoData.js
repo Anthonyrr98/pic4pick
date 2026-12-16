@@ -4,10 +4,12 @@ export const PUBLIC_PHOTO_CACHE_KEY = 'pic4pick_public_photos_v1';
 export const PUBLIC_PHOTO_CACHE_MAX_AGE_MS = 5 * 60_000;
 export const PUBLIC_PHOTO_REFRESH_INTERVAL_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
+const PAGE_SIZE = 1000;
+const RETRY_PAGE_SIZE = 100;
 const PUBLIC_FIELDS = PHOTO_SELECT_FIELDS.split(',').filter(field => field !== 'reject_reason');
 
 const validRows = rows => Array.isArray(rows) && rows.every(row => row &&
-  typeof row.id === 'string' && typeof row.image_url === 'string');
+  typeof row.id === 'string' && row.id.length > 0 && typeof row.image_url === 'string');
 const isPublic = row => row.status === 'approved' && row.hidden === false;
 
 // Cache metadata only. Requests use the public key and the existing anonymous RLS policy.
@@ -18,6 +20,7 @@ export function createPublicPhotoSource({ url, key, storage, fetcher = fetch, no
   let pending = null;
   let controller = null;
   let generation = 0;
+  const likesDuringLoad = new Map();
 
   const usable = record => record?.version === 1 && record.source === source &&
     Number.isFinite(record.fetchedAt) && record.fetchedAt <= now() &&
@@ -36,6 +39,22 @@ export function createPublicPhotoSource({ url, key, storage, fetcher = fetch, no
     return null;
   };
 
+  const saveCache = record => {
+    try { storage?.setItem(PUBLIC_PHOTO_CACHE_KEY, JSON.stringify(record)); }
+    catch { /* Keep the successful in-memory result if persistence is unavailable. */ }
+  };
+
+  // A confirmed write may arrive after a page was read but before the remaining
+  // pages have arrived. Keep the server's count without extending the list TTL.
+  const confirmLikes = (id, likes) => {
+    if (pending) likesDuringLoad.set(id, likes);
+    const cached = readCache();
+    if (!cached?.rows.some(row => row.id === id && row.likes !== likes)) return;
+    const updated = { ...cached, rows: cached.rows.map(row => row.id === id ? { ...row, likes } : row) };
+    if (memory) memory = updated;
+    saveCache(updated);
+  };
+
   const load = () => {
     if (pending) return pending;
     // The bootstrap and React mount share one result, including StrictMode remounts.
@@ -45,13 +64,15 @@ export function createPublicPhotoSource({ url, key, storage, fetcher = fetch, no
     const requestGeneration = generation;
     const requestController = new AbortController();
     controller = requestController;
-    const timer = setTimeout(() => requestController.abort(), timeoutMs);
-
-    const query = async ordered => {
+    let timer;
+    const query = async (cursor, limit) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => requestController.abort(), timeoutMs);
       const params = new URLSearchParams({ select: PUBLIC_FIELDS.join(','), status: 'eq.approved',
-        hidden: 'eq.false', limit: '1000', ...(ordered ? { order: 'created_at.desc' } : {}) });
+        hidden: 'eq.false', limit: String(limit), order: 'id.asc', ...(cursor ? { id: 'gt.' + cursor } : {}) });
       const response = await fetcher(`${source}/rest/v1/photos?${params}`, {
         headers: { apikey: key, 'Accept-Profile': 'public',
+          ...(!cursor ? { Prefer: 'count=exact' } : {}),
           ...(!key.startsWith('sb_publishable_') ? { Authorization: `Bearer ${key}` } : {}) },
         signal: requestController.signal,
       });
@@ -62,25 +83,47 @@ export function createPublicPhotoSource({ url, key, storage, fetcher = fetch, no
         throw error;
       }
       if (!validRows(body)) throw new Error('作品列表格式无效');
-      return body.filter(isPublic).map(row => Object.fromEntries(
-        PUBLIC_FIELDS.filter(field => Object.hasOwn(row, field)).map(field => [field, row[field]])
-      ));
+      const count = response.headers?.get('Content-Range')?.match(/\/(\d+)$/)?.[1];
+      return { body, count: count === undefined ? null : Number(count) };
     };
 
     const task = (async () => {
       try {
-        let rows;
-        try { rows = await query(true); }
-        catch (error) {
-          if (requestController.signal.aborted ||
-            !(error.code === '57014' || /statement timeout/i.test(error.message))) throw error;
-          rows = await query(false);
+        // The public partial index covers id. Page by this immutable, unique key
+        // even when photos have identical or missing created_at timestamps.
+        const seen = new Set();
+        const rows = [];
+        let cursor = null, total = null, limit = PAGE_SIZE;
+        for (;;) {
+          let page;
+          try { page = await query(cursor, limit); }
+          catch (error) {
+            if (requestController.signal.aborted || limit === RETRY_PAGE_SIZE ||
+                !(error.code === '57014' || /statement timeout/i.test(error.message))) throw error;
+            limit = RETRY_PAGE_SIZE;
+            continue;
+          }
+          if (requestController.signal.aborted) throw new DOMException('作品列表已更新', 'AbortError');
+          if (!cursor) total = page.count;
+          for (const row of page.body) {
+            if (seen.has(row.id)) throw new Error('作品列表分页重复，请重试');
+            seen.add(row.id);
+            if (isPublic(row)) rows.push(Object.fromEntries(
+              PUBLIC_FIELDS.filter(field => Object.hasOwn(row, field)).map(field => [field, row[field]])
+            ));
+          }
+          if (total === null ? page.body.length < limit : seen.size >= total) break;
+          if (!page.body.length) throw new Error('作品列表分页不完整，请重试');
+          cursor = page.body[page.body.length - 1].id;
         }
         // An admin write may invalidate a read that was already in flight.
         if (requestGeneration !== generation) throw new DOMException('作品列表已更新', 'AbortError');
+        rows.sort((a, b) => (Date.parse(b.created_at) || 0) - (Date.parse(a.created_at) || 0));
+        for (const row of rows) {
+          if (likesDuringLoad.has(row.id)) row.likes = likesDuringLoad.get(row.id);
+        }
         memory = { version: 1, source, fetchedAt: now(), rows };
-        try { storage?.setItem(PUBLIC_PHOTO_CACHE_KEY, JSON.stringify(memory)); }
-        catch { /* Keep the successful in-memory result if persistence is unavailable. */ }
+        saveCache(memory);
         return memory;
       } catch (error) {
         if (requestController.signal.aborted && requestGeneration === generation) {
@@ -89,7 +132,7 @@ export function createPublicPhotoSource({ url, key, storage, fetcher = fetch, no
         throw error;
       } finally {
         clearTimeout(timer);
-        if (requestGeneration === generation) { pending = null; controller = null; }
+        if (requestGeneration === generation) { pending = null; controller = null; likesDuringLoad.clear(); }
       }
     })();
     pending = task;
@@ -102,10 +145,11 @@ export function createPublicPhotoSource({ url, key, storage, fetcher = fetch, no
     controller = null;
     pending = null;
     memory = null;
+    likesDuringLoad.clear();
     if (persist) {
       try { storage?.removeItem(PUBLIC_PHOTO_CACHE_KEY); } catch { /* Optional cache. */ }
     }
   };
 
-  return { readCache, load, invalidate };
+  return { readCache, load, invalidate, confirmLikes };
 }

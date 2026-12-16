@@ -1,4 +1,5 @@
 import { PHOTO_SELECT_FIELDS } from './photoFields.js';
+import { listAdminPhotos, patchAdminPhoto } from './adminPhotos.js';
 import express from 'express';
 import multer from 'multer';
 import cors from 'cors';
@@ -822,13 +823,8 @@ app.post('/api/auth/refresh', authenticateToken, (req, res) => {
 
 app.get('/api/admin/photos', authenticateToken, requireAdmin, async (req, res) => {
   try {
-    const params = new URLSearchParams({
-      select: PHOTO_SELECT_FIELDS,
-      order: 'created_at.desc',
-      limit: String(Math.min(Number(req.query.limit) || 1000, 1000)),
-    });
-    const data = await supabaseAdminFetch('photos', params);
-    res.json({ success: true, data: data || [] });
+    const data = await listAdminPhotos(supabaseAdminFetch, req.query.limit);
+    res.json({ success: true, data });
   } catch (error) {
     sendSupabaseAdminError(res, error, '管理端照片列表读取失败');
   }
@@ -883,14 +879,7 @@ app.post('/api/admin/photos/upsert', authenticateToken, requireAdmin, async (req
 
 const updateAdminPhotoHandler = async (req, res) => {
   try {
-    const data = await supabaseAdminFetch('photos', new URLSearchParams({
-      id: `eq.${req.params.id}`,
-      select: PHOTO_SELECT_FIELDS,
-    }), {
-      method: 'PATCH',
-      body: req.body,
-      prefer: 'return=representation',
-    });
+    const data = await patchAdminPhoto(supabaseAdminFetch, req.params.id, req.body);
     res.json({ success: true, data });
   } catch (error) {
     sendSupabaseAdminError(res, error, '管理端照片更新失败');

@@ -6,7 +6,7 @@ import { resolveOssBackendApiUrl } from './upload';
 import { handleError, ErrorType } from './errorHandler';
 import { ensureHttps } from './urlUtils';
 import { getAuthToken } from './auth';
-import { normalizePhotoCategory } from './photoCategories';
+import { getPhotoClassification } from './photoCategories';
 
 const isEmbeddedImageDataUrl = (url) =>
   typeof url === 'string' && /^data:image\//i.test(url.trim());
@@ -23,8 +23,8 @@ export const mapSupabaseRowToPhoto = (row) => {
     title: row.title || '',
     location: row.location || '',
     country: row.country || '',
-    category: normalizePhotoCategory(row.category),
-    tags: row.tags || '',
+    ...getPhotoClassification(row),
+    tags: Array.isArray(row.tags) ? row.tags.join(', ') : row.tags || '',
     preview: ensureHttps(thumbnailUrl || imageUrl),
     image: ensureHttps(imageUrl),
     latitude: row.latitude,
@@ -36,7 +36,6 @@ export const mapSupabaseRowToPhoto = (row) => {
     iso: row.iso || '',
     camera: row.camera || '',
     lens: row.lens || '',
-    filmStock: row.film_stock || '',
     rating: typeof row.rating === 'number' ? row.rating : null,
     shotDate: row.shot_date || null,
     createdAt: row.created_at,
@@ -56,6 +55,7 @@ export const buildSupabasePayloadFromPhoto = (photo, statusOverride) => {
   const lens = photo.lens !== undefined && photo.lens !== null ? String(photo.lens) : '';
   const imageUrl = photo.image || photo.preview || '';
   const thumbnailUrl = photo.thumbnail || photo.preview || '';
+  const { category, filmStock } = getPhotoClassification(photo);
 
   if (isEmbeddedImageDataUrl(imageUrl) || isEmbeddedImageDataUrl(thumbnailUrl)) {
     throw new Error('图片上传失败：不能把 Base64 图片写入 Supabase，请先上传到 OSS/Storage 后再提交。');
@@ -66,7 +66,7 @@ export const buildSupabasePayloadFromPhoto = (photo, statusOverride) => {
     title: photo.title || '',
     location: photo.location || '',
     country: photo.country || '',
-    category: normalizePhotoCategory(photo.category),
+    category,
     tags: photo.tags || '',
     image_url: imageUrl,
     thumbnail_url: thumbnailUrl,
@@ -79,7 +79,7 @@ export const buildSupabasePayloadFromPhoto = (photo, statusOverride) => {
     iso: photo.iso || '',
     camera: camera, // 明确包含相机信息
     lens: lens, // 明确包含镜头信息
-    film_stock: photo.filmStock || null,
+    film_stock: filmStock || null,
     rating: photo.rating ?? null,
     shot_date: photo.shotDate || null,
     status: statusOverride || photo.status || 'pending',

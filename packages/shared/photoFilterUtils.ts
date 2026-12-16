@@ -26,14 +26,14 @@ const sortByFilm = (list: GalleryPhoto[]): GalleryPhoto[] => {
   );
 };
 
-// 随机排序
-const sortByRandom = (list: GalleryPhoto[]): GalleryPhoto[] => {
-  const shuffled = [...list];
+// Shuffle IDs once per visit. Counts and metadata still come from the live rows.
+export const createRandomOrder = (list: GalleryPhoto[]): Map<string, number> => {
+  const shuffled = list.map(photo => photo.id);
   for (let i = shuffled.length - 1; i > 0; i -= 1) {
     const j = Math.floor(Math.random() * (i + 1));
     [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
   }
-  return shuffled;
+  return new Map(shuffled.map((id, index) => [id, index]));
 };
 
 // 添加距离信息
@@ -83,7 +83,8 @@ export const filterAndSortPhotos = (
   allPhotos: GalleryPhoto[],
   filterType: FilterType,
   browserLocation: BrowserLocation | null,
-  calculateDistance: (lat1: number, lon1: number, lat2: number, lon2: number) => number
+  calculateDistance: (lat1: number, lon1: number, lat2: number, lon2: number) => number,
+  randomOrder?: ReadonlyMap<string, number> | null
 ): GalleryPhoto[] => {
   if (!allPhotos || allPhotos.length === 0) return [];
 
@@ -92,8 +93,12 @@ export const filterAndSortPhotos = (
       return sortByFilm(allPhotos);
     case 'latest':
       return sortByLatest(allPhotos);
-    case 'random':
-      return sortByRandom(allPhotos);
+    case 'random': {
+      const ranks = randomOrder ?? createRandomOrder(allPhotos);
+      // Newly published photos follow the current sequence until the next shuffle.
+      return [...allPhotos].sort((a, b) =>
+        (ranks.get(a.id) ?? ranks.size) - (ranks.get(b.id) ?? ranks.size));
+    }
     case 'nearby':
       return sortByNearby(allPhotos, browserLocation, calculateDistance);
     case 'far':

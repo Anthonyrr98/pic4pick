@@ -5,368 +5,158 @@
 
 import { useState, useCallback, useRef } from 'react';
 import { Storage, STORAGE_KEYS } from '../utils/storage';
-import { buildSupabasePayloadFromPhoto, deleteOSSFile } from '../utils/adminUtils';
+import { mapSupabaseRowToPhoto, deleteOSSFile } from '../utils/adminUtils';
 import { handleError, formatErrorMessage, ErrorType } from '../utils/errorHandler';
 import { ensureHttps } from '../utils/urlUtils';
-import { deleteAdminPhoto, updateAdminPhoto, upsertAdminPhoto } from '../utils/adminApi';
+import { deleteAdminPhoto, updateAdminPhoto } from '../utils/adminApi';
+import { reviewPatch } from '../../packages/shared/adminWorkflow';
 
-const STORAGE_KEY = STORAGE_KEYS.ADMIN_UPLOADS;
-const APPROVED_STORAGE_KEY = STORAGE_KEYS.APPROVED_PHOTOS;
-const REJECTED_STORAGE_KEY = STORAGE_KEYS.REJECTED_PHOTOS;
+const storageKeys = {
+  pending: STORAGE_KEYS.ADMIN_UPLOADS,
+  approved: STORAGE_KEYS.APPROVED_PHOTOS,
+  rejected: STORAGE_KEYS.REJECTED_PHOTOS,
+};
+
+function loadLocalPhotos(status) {
+  return Storage.get(storageKeys[status], []).map(photo => ({
+    ...photo,
+    image: ensureHttps(photo.image || ''),
+    thumbnail: ensureHttps(photo.thumbnail || photo.preview || ''),
+    preview: ensureHttps(photo.preview || photo.thumbnail || ''),
+  }));
+}
+
+// A failed list read must never undo a confirmed write or invite a duplicate submission.
+async function refreshAfterWrite(refresh) {
+  try {
+    return await refresh() !== false;
+  } catch (error) {
+    handleError(error, { context: 'refreshAfterWrite', type: ErrorType.NETWORK });
+    return false;
+  }
+}
+
+const reviewMessages = {
+  approve: '作品已通过审核',
+  reject: '作品已拒绝',
+  resubmit: '作品已重新提交审核',
+};
 
 export const usePhotoManagement = (supabase, refreshSupabaseData, setSubmitMessage) => {
-  const resubmittingIds = useRef(new Set());
-  const [adminUploads, setAdminUploads] = useState(() => {
-    const photos = Storage.get(STORAGE_KEY, []);
-    // 确保所有 URL 都使用 HTTPS
-    return photos.map(photo => ({
-      ...photo,
-      image: ensureHttps(photo.image || ''),
-      thumbnail: ensureHttps(photo.thumbnail || photo.preview || ''),
-      preview: ensureHttps(photo.preview || photo.thumbnail || ''),
-    }));
-  });
+  const activeIds = useRef(new Set());
+  const [adminUploads, setAdminUploads] = useState(() => loadLocalPhotos('pending'));
+  const [approvedPhotos, setApprovedPhotos] = useState(() => loadLocalPhotos('approved'));
+  const [rejectedPhotos, setRejectedPhotos] = useState(() => loadLocalPhotos('rejected'));
 
-  const [approvedPhotos, setApprovedPhotos] = useState(() => {
-    const photos = Storage.get(APPROVED_STORAGE_KEY, []);
-    // 确保所有 URL 都使用 HTTPS
-    return photos.map(photo => ({
-      ...photo,
-      image: ensureHttps(photo.image || ''),
-      thumbnail: ensureHttps(photo.thumbnail || photo.preview || ''),
-      preview: ensureHttps(photo.preview || photo.thumbnail || ''),
-    }));
-  });
+  const handleReview = useCallback(async (id, action, { batch = false } = {}) => {
+    const source = action === 'resubmit' ? 'rejected' : 'pending';
+    const from = source === 'pending' ? adminUploads : rejectedPhotos;
+    const position = from.findIndex(photo => photo.id === id);
+    if (position === -1 || activeIds.current.has(id)) return false;
+    activeIds.current.add(id);
 
-  const [rejectedPhotos, setRejectedPhotos] = useState(() => {
-    const photos = Storage.get(REJECTED_STORAGE_KEY, []);
-    // 确保所有 URL 都使用 HTTPS
-    return photos.map(photo => ({
-      ...photo,
-      image: ensureHttps(photo.image || ''),
-      thumbnail: ensureHttps(photo.thumbnail || photo.preview || ''),
-      preview: ensureHttps(photo.preview || photo.thumbnail || ''),
-    }));
-  });
-
-  /**
-   * 审核通过
-   */
-  const handleApprove = useCallback(async (id) => {
-    const itemToApprove = adminUploads.find((item) => item.id === id);
-    if (!itemToApprove) return false;
-
-    const approvedItem = { ...itemToApprove, status: 'approved' };
-
-    // 先乐观更新：立即从待审核列表移除，避免“点了没消失”的体验
-    setAdminUploads((prev) => prev.filter((item) => item.id !== id));
-    
-    // 添加到已审核列表
-    setApprovedPhotos((prev) => {
-      const updated = [approvedItem, ...prev];
-      if (!supabase) {
-        try {
-          Storage.set(APPROVED_STORAGE_KEY, updated);
-        } catch (error) {
-          handleError(error, {
-            context: 'handleApprove.storage',
-            type: ErrorType.STORAGE,
-            silent: true,
-          });
-        }
-      }
-      return updated;
-    });
-
-    if (supabase) {
-      try {
-        const payload = buildSupabasePayloadFromPhoto(approvedItem, 'approved');
-        
-        // 使用 upsert 而不是 update，这样如果记录不存在会创建，存在则更新
-        // 移除 reject_reason 字段（如果数据库中没有该字段）
-        const updatePayload = { ...payload };
-        delete updatePayload.reject_reason;
-        await upsertAdminPhoto({
-          ...updatePayload,
-          status: 'approved',
-        });
-      } catch (error) {
-        console.error('审核失败详情:', error);
-
-        const appError = handleError(error, {
-          context: 'handleApprove',
-          type: ErrorType.NETWORK,
-        });
-
-        // 显示更详细的错误信息
-        let errorText = formatErrorMessage(appError);
-        if (error.originalError) {
-          const originalMessage = error.originalError.message || '';
-          if (originalMessage && originalMessage !== errorText) {
-            errorText = `${errorText}: ${originalMessage}`;
-          }
-        }
-
-        setSubmitMessage({ type: 'error', text: `云端审核失败：${errorText}` });
-
-        // 回滚本地状态更改
-        setApprovedPhotos((prev) => prev.filter((item) => item.id !== id));
-        setAdminUploads((prev) => [itemToApprove, ...prev]);
-
-        return false;
-      }
-    }
-    
-    setSubmitMessage({ type: 'success', text: '作品已通过审核，已添加到前端图库' });
-    return true;
-  }, [adminUploads, supabase, setSubmitMessage]);
-
-  /**
-   * 审核拒绝
-   */
-  const handleReject = useCallback(async (id) => {
-    const itemToReject = adminUploads.find((item) => item.id === id);
-    if (!itemToReject) return false;
-
-    // 从待审核列表移除
-    setAdminUploads((prev) => prev.filter((item) => item.id !== id));
-
-    // 添加到已拒绝列表
-    const rejectedItem = { ...itemToReject, status: 'rejected' };
-    setRejectedPhotos((prev) => {
-      const updated = [rejectedItem, ...prev];
-      if (!supabase) {
-        try {
-          Storage.set(REJECTED_STORAGE_KEY, updated);
-        } catch (error) {
-          handleError(error, {
-            context: 'handleReject.storage',
-            type: ErrorType.STORAGE,
-            silent: true,
-          });
-        }
-      }
-      return updated;
-    });
-
-    if (supabase) {
-      try {
-        const payload = buildSupabasePayloadFromPhoto(rejectedItem, 'rejected');
-        
-        // 使用 upsert 而不是 update，这样如果记录不存在会创建，存在则更新
-        // 移除 reject_reason 字段（如果数据库中没有该字段）
-        const updatePayload = { ...payload };
-        delete updatePayload.reject_reason;
-        const data = await upsertAdminPhoto({
-          ...updatePayload,
-          status: 'rejected',
-          // reject_reason: rejectReason || null, // 暂时注释
-        });
-
-        if (!data || data.length === 0) {
-          console.warn('拒绝操作完成，但 Supabase 未返回数据。这可能是因为记录已存在且未更改。');
-          // 不抛出错误，继续执行（可能是记录已存在且状态相同）
-        }
-        
-        await refreshSupabaseData();
-      } catch (error) {
-        console.error('拒绝失败详情:', error);
-        
-        const appError = handleError(error, {
-          context: 'handleReject',
-          type: ErrorType.NETWORK,
-        });
-        
-        let errorText = formatErrorMessage(appError);
-        if (error.originalError) {
-          const originalMessage = error.originalError.message || '';
-          if (originalMessage && originalMessage !== errorText) {
-            errorText = `${errorText}: ${originalMessage}`;
-          }
-        }
-        
-        setSubmitMessage({ type: 'error', text: `拒绝作品失败：${errorText}` });
-        
-        // 回滚本地状态更改
-        setRejectedPhotos((prev) => prev.filter((item) => item.id !== id));
-        setAdminUploads((prev) => [...prev, itemToReject]);
-        return false;
-      }
-    }
-
-    return true;
-  }, [adminUploads, supabase, refreshSupabaseData, setSubmitMessage]);
-
-  /**
-   * 删除照片
-   */
-  const handleDelete = useCallback(async (id, source = 'pending') => {
-    let itemToDelete = null;
-    
-    if (source === 'pending') {
-      itemToDelete = adminUploads.find((item) => item.id === id);
-    } else if (source === 'approved') {
-      itemToDelete = approvedPhotos.find((item) => item.id === id);
-    } else if (source === 'rejected') {
-      itemToDelete = rejectedPhotos.find((item) => item.id === id);
-    }
-
-    if (!itemToDelete) return false;
-
+    const item = from[position];
+    const patch = reviewPatch(action);
+    const setters = { pending: setAdminUploads, approved: setApprovedPhotos, rejected: setRejectedPhotos };
+    // Remove immediately for continuous review. Only publish to the destination
+    // from the returned row, which may include edits from another session.
+    setters[source](prev => prev.filter(photo => photo.id !== id));
     try {
-      let cleanupPending = false;
+      let saved;
+      if (supabase) {
+        const [row] = await updateAdminPhoto(id, patch);
+        saved = mapSupabaseRowToPhoto(row);
+        // An earlier list request may have restored this row while the PATCH was in flight.
+        setters[source](prev => prev.some(photo => photo.id === id) ? prev.filter(photo => photo.id !== id) : prev);
+      } else {
+        saved = { ...item, ...patch };
+        const key = storageKeys[patch.status];
+        const entries = Storage.get(key, []);
+        const sourceKey = storageKeys[source];
+        const remaining = Storage.get(sourceKey, from).filter(photo => photo.id !== id);
+        if (!Storage.set(key, [saved, ...entries.filter(photo => photo.id !== id)])) {
+          throw new Error('无法保存本地审核结果');
+        }
+        if (!Storage.set(sourceKey, remaining)) {
+          Storage.set(key, entries);
+          throw new Error('无法更新本地审核列表');
+        }
+      }
+      setters[patch.status](prev => [saved, ...prev.filter(photo => photo.id !== id)]);
+      if (!batch) {
+        const refreshed = !supabase || await refreshAfterWrite(refreshSupabaseData);
+        setSubmitMessage({
+          type: refreshed ? 'success' : 'info',
+          text: reviewMessages[action] + (refreshed ? '' : '，但列表刷新失败，请刷新页面。'),
+        });
+      }
+      return true;
+    } catch (error) {
+      handleError(error, { context: 'handleReview', type: ErrorType.NETWORK });
+      const conflict = supabase && (error?.status === 409 || error?.status === 404);
+      const reconciled = conflict && !batch && await refreshAfterWrite(refreshSupabaseData);
+      if (!reconciled) {
+        setters[source](prev => {
+          if (prev.some(photo => photo.id === id)) return prev;
+          const restored = [...prev];
+          restored.splice(Math.min(position, restored.length), 0, item);
+          return restored;
+        });
+      }
+      if (!batch) setSubmitMessage({
+        type: 'error',
+        text: reconciled ? '作品已删除或审核状态已变化，已刷新列表。' : `操作失败：${formatErrorMessage(error)}`,
+      });
+      return false;
+    } finally {
+      activeIds.current.delete(id);
+    }
+  }, [adminUploads, rejectedPhotos, supabase, refreshSupabaseData, setSubmitMessage]);
+
+  const handleDelete = useCallback(async (id, source = 'pending', { batch = false } = {}) => {
+    const entries = { pending: adminUploads, approved: approvedPhotos, rejected: rejectedPhotos }[source];
+    const item = entries?.find(photo => photo.id === id);
+    if (!item || activeIds.current.has(id)) return false;
+    activeIds.current.add(id);
+    try {
+      let cleanupPending;
       if (supabase) {
         // The server persists cleanup intent and removes the record before OSS.
         const result = await deleteAdminPhoto(id);
         cleanupPending = result.cleanupPending;
       } else {
-        // Persist the record removal first; retain it if local storage is full/unavailable.
-        const entries = source === 'approved' ? approvedPhotos : source === 'rejected' ? rejectedPhotos : adminUploads;
-        const key = source === 'approved' ? APPROVED_STORAGE_KEY : source === 'rejected' ? REJECTED_STORAGE_KEY : STORAGE_KEY;
-        const storedEntries = Storage.get(key, entries);
-        if (!Storage.set(key, storedEntries.filter((item) => item.id !== id))) {
+        // Persist removal before trying to delete files. Batch calls share an
+        // older React snapshot, so always start from the latest stored list.
+        const key = storageKeys[source];
+        const stored = Storage.get(key, entries);
+        if (!Storage.set(key, stored.filter(photo => photo.id !== id))) {
           throw new Error('无法保存本地删除结果');
         }
-        const urls = [...new Set([itemToDelete.image, itemToDelete.thumbnail].filter(Boolean))];
+        const urls = [...new Set([item.image, item.thumbnail].filter(Boolean))];
         const results = await Promise.allSettled(urls.map(deleteOSSFile));
-        cleanupPending = results.some((result) => result.status === 'rejected');
+        cleanupPending = results.some(result => result.status === 'rejected');
       }
-
-      // 从对应列表移除
-      if (source === 'pending') {
-        setAdminUploads((prev) => {
-          const updated = prev.filter((item) => item.id !== id);
-          if (!supabase) {
-            try {
-              Storage.set(STORAGE_KEY, updated);
-            } catch (error) {
-              handleError(error, {
-                context: 'handleDelete.localStorage',
-                type: ErrorType.STORAGE,
-                silent: true,
-              });
-            }
-          }
-          return updated;
-        });
-      } else if (source === 'approved') {
-        setApprovedPhotos((prev) => {
-          const updated = prev.filter((item) => item.id !== id);
-          if (!supabase) {
-            try {
-              Storage.set(APPROVED_STORAGE_KEY, updated);
-            } catch (error) {
-              handleError(error, {
-                context: 'handleDelete.localStorage',
-                type: ErrorType.STORAGE,
-                silent: true,
-              });
-            }
-          }
-          return updated;
-        });
-      } else if (source === 'rejected') {
-        setRejectedPhotos((prev) => {
-          const updated = prev.filter((item) => item.id !== id);
-          if (!supabase) {
-            try {
-              Storage.set(REJECTED_STORAGE_KEY, updated);
-            } catch (error) {
-              handleError(error, {
-                context: 'handleDelete.localStorage',
-                type: ErrorType.STORAGE,
-                silent: true,
-              });
-            }
-          }
-          return updated;
-        });
-      }
-
-      if (supabase) {
-        await refreshSupabaseData();
-      }
-
-      setSubmitMessage({
-        type: cleanupPending ? 'info' : 'success',
-        text: cleanupPending
+      const setters = { pending: setAdminUploads, approved: setApprovedPhotos, rejected: setRejectedPhotos };
+      setters[source](prev => prev.filter(photo => photo.id !== id));
+      if (!batch) {
+        const refreshed = !supabase || await refreshAfterWrite(refreshSupabaseData);
+        const text = cleanupPending
           ? (supabase ? '作品已删除，云端图片清理暂未完成，后台会自动重试。' : '作品已从本地删除，但云端图片清理失败。')
-          : '作品已删除，图片清理完成。',
-      });
+          : '作品已删除，图片清理完成。';
+        setSubmitMessage({
+          type: cleanupPending || !refreshed ? 'info' : 'success',
+          text: text + (refreshed ? '' : '列表刷新失败，请刷新页面。'),
+        });
+      }
       return { deleted: true, cleanupPending };
     } catch (error) {
-      handleError(error, {
-        context: 'handleDelete',
-        type: ErrorType.NETWORK,
-      });
-      setSubmitMessage({ type: 'error', text: '删除失败，请重试' });
+      handleError(error, { context: 'handleDelete', type: ErrorType.NETWORK });
+      if (!batch) setSubmitMessage({ type: 'error', text: '删除失败，请重试' });
       return false;
+    } finally {
+      activeIds.current.delete(id);
     }
   }, [adminUploads, approvedPhotos, rejectedPhotos, supabase, refreshSupabaseData, setSubmitMessage]);
-
-  /**
-   * 重新提交审核
-   */
-  const handleResubmit = useCallback(async (id) => {
-    const itemToResubmit = rejectedPhotos.find((item) => item.id === id);
-    if (!itemToResubmit || resubmittingIds.current.has(id)) return false;
-    resubmittingIds.current.add(id);
-
-    // 从已拒绝列表移除
-    setRejectedPhotos((prev) => {
-      const updated = prev.filter((p) => p.id !== id);
-      if (!supabase) {
-        try {
-          Storage.set(REJECTED_STORAGE_KEY, updated);
-        } catch (error) {
-          handleError(error, {
-            context: 'handleResubmit.updateList',
-            type: ErrorType.STORAGE,
-            silent: true,
-          });
-        }
-      }
-      return updated;
-    });
-
-    // 添加到待审核列表
-    const pendingItem = { ...itemToResubmit, status: 'pending', reject_reason: null };
-    setAdminUploads((prev) => [pendingItem, ...prev]);
-
-    if (supabase) {
-      try {
-        // Keep a failed write separate from a failed refresh of a committed write.
-        await updateAdminPhoto(id, { status: 'pending' });
-      } catch (error) {
-        setAdminUploads((prev) => prev.filter((item) => item.id !== id));
-        setRejectedPhotos((prev) => {
-          if (prev.some((item) => item.id === id)) return prev;
-          const restored = [...prev];
-          restored.splice(Math.min(rejectedPhotos.findIndex((item) => item.id === id), restored.length), 0, itemToResubmit);
-          return restored;
-        });
-        handleError(error, {
-          context: 'handleResubmit',
-          type: ErrorType.NETWORK,
-        });
-        setSubmitMessage({ type: 'error', text: `重新提交失败：${formatErrorMessage(error)}` });
-        resubmittingIds.current.delete(id);
-        return false;
-      }
-      try {
-        await refreshSupabaseData();
-      } catch (error) {
-        handleError(error, { context: 'handleResubmit.refresh', type: ErrorType.NETWORK });
-        setSubmitMessage({ type: 'info', text: '作品已重新提交，但列表刷新失败，请刷新页面。' });
-        resubmittingIds.current.delete(id);
-        return true;
-      }
-    }
-
-    setSubmitMessage({ type: 'success', text: '作品已重新提交审核' });
-    resubmittingIds.current.delete(id);
-    return true;
-  }, [rejectedPhotos, supabase, refreshSupabaseData, setSubmitMessage]);
 
   return {
     adminUploads,
@@ -375,10 +165,10 @@ export const usePhotoManagement = (supabase, refreshSupabaseData, setSubmitMessa
     setApprovedPhotos,
     rejectedPhotos,
     setRejectedPhotos,
-    handleApprove,
-    handleReject,
+    handleApprove: (id, options) => handleReview(id, 'approve', options),
+    handleReject: (id, options) => handleReview(id, 'reject', options),
+    handleResubmit: (id, options) => handleReview(id, 'resubmit', options),
     handleDelete,
-    handleResubmit,
   };
 };
 

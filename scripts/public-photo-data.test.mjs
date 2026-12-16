@@ -25,7 +25,7 @@ test('bootstrap and mount share a public-only request; a new visit refreshes the
     const params = new URL(url).searchParams;
     assert.equal(params.get('status'), 'eq.approved');
     assert.equal(params.get('hidden'), 'eq.false');
-    assert.equal(params.get('order'), 'created_at.desc');
+    assert.equal(params.get('order'), 'id.asc');
     assert.ok(!params.get('select').includes('reject_reason'));
     assert.equal(options.headers.Authorization, undefined);
     assert.equal(options.headers.apikey, f.options.key);
@@ -47,6 +47,34 @@ test('bootstrap and mount share a public-only request; a new visit refreshes the
   assert.equal(requests, 2, 'Disk cache must not prevent background revalidation');
   release();
   await background;
+});
+
+test('a confirmed like updates the saved count without extending the public list lifetime', async () => {
+  const f = fixture();
+  const original = await f.store.load();
+  f.advance(PUBLIC_PHOTO_CACHE_MAX_AGE_MS - 1);
+  f.store.confirmLikes('public', 8);
+  assert.equal(f.store.readCache().rows[0].likes, 8);
+  assert.equal(f.store.readCache().fetchedAt, original.fetchedAt);
+  assert.equal(createPublicPhotoSource(f.options).readCache().rows[0].likes, 8);
+  f.advance(1);
+  assert.equal(f.store.readCache(), null);
+  f.store.confirmLikes('public', 9);
+  assert.equal(f.store.readCache(), null);
+});
+
+test('confirmation survives an older in-flight snapshot and never restores a removed photo', async () => {
+  let rows = [{ ...photo(), likes: 2 }];
+  const f = fixture(async () => response(rows));
+  const first = f.store.load();
+  f.store.confirmLikes('public', 4);
+  assert.equal((await first).rows[0].likes, 4);
+  f.advance(PUBLIC_PHOTO_REFRESH_INTERVAL_MS);
+  rows = [];
+  const refresh = f.store.load();
+  f.store.confirmLikes('public', 5);
+  assert.deepEqual((await refresh).rows, []);
+  assert.deepEqual(f.store.readCache().rows, []);
 });
 
 test('expired, corrupt, future, foreign and non-public caches cannot populate the gallery', async () => {
@@ -98,7 +126,7 @@ test('an invalidated in-flight read cannot restore photos after an admin write',
   assert.deepEqual(f.store.readCache().rows.map(row => row.id), ['new']);
 });
 
-test('statement timeout alone gets an unordered fallback with the same visibility filters', async () => {
+test('a statement timeout retries with a smaller page and the same stable order and filters', async () => {
   const queries = [];
   const f = fixture(async url => {
     queries.push(new URL(url).searchParams);
@@ -107,9 +135,70 @@ test('statement timeout alone gets an unordered fallback with the same visibilit
   });
   await f.store.load();
   assert.equal(queries.length, 2);
-  assert.equal(queries[1].get('order'), null);
+  assert.equal(queries[1].get('order'), 'id.asc');
+  assert.ok(Number(queries[1].get('limit')) < Number(queries[0].get('limit')));
   assert.equal(queries[1].get('status'), 'eq.approved');
   assert.equal(queries[1].get('hidden'), 'eq.false');
+});
+
+test('cursor paging preserves equal dates and publishes the complete gallery only once', async () => {
+  const rows = Array.from({ length: 1001 }, (_, index) => ({
+    ...photo(String(index).padStart(4, '0')),
+    created_at: index === 1000 ? '2026-01-02' : '2026-01-01',
+  }));
+  const cursors = [];
+  const f = fixture(async url => {
+    const params = new URL(url).searchParams;
+    const cursor = params.get('id');
+    cursors.push(cursor);
+    assert.equal(params.get('order'), 'id.asc');
+    assert.equal(params.get('hidden'), 'eq.false');
+    assert.equal(params.get('status'), 'eq.approved');
+    assert.equal(f.store.readCache(), null);
+    // A new row before the cursor cannot cause an offset shift.
+    if (cursor) rows.unshift(photo('-new'));
+    const start = cursor ? rows.findIndex(row => 'gt.' + row.id === cursor) + 1 : 0;
+    return response(rows.slice(start, start + Number(params.get('limit'))));
+  });
+  const result = await f.store.load();
+  assert.deepEqual(cursors, [null, 'gt.0999']);
+  assert.equal(result.rows.length, 1001);
+  assert.equal(new Set(result.rows.map(row => row.id)).size, 1001);
+  assert.equal(result.rows[0].id, '1000', 'Display order stays newest first');
+  assert.deepEqual(createPublicPhotoSource(f.options).readCache(), result);
+});
+
+test('a server-side row cap smaller than the requested page is respected via Content-Range', async () => {
+  const rows = [photo('a'), photo('b'), photo('c')];
+  const f = fixture(async (url, options) => {
+    const cursor = new URL(url).searchParams.get('id');
+    if (cursor) {
+      assert.equal(cursor, 'gt.b');
+      return response(rows.slice(2));
+    }
+    assert.equal(options.headers.Prefer, 'count=exact');
+    return Response.json(rows.slice(0, 2), { status: 206, headers: { 'Content-Range': '0-1/3' } });
+  });
+  assert.deepEqual((await f.store.load()).rows, rows);
+});
+
+test('second-page failure or a repeated cursor cannot replace a valid cache with a partial list', async () => {
+  let mode = 'first';
+  const f = fixture(async url => {
+    if (mode === 'first') return response([photo('old')]);
+    if (!new URL(url).searchParams.has('id')) {
+      return Response.json([photo('new')], { status: 206, headers: { 'Content-Range': '0-0/2' } });
+    }
+    return mode === 'error' ? response({ message: 'page two failed' }, 503) : response([photo('new')]);
+  });
+  const original = await f.store.load();
+  f.advance(PUBLIC_PHOTO_REFRESH_INTERVAL_MS);
+  mode = 'error';
+  await assert.rejects(f.store.load(), /page two failed/);
+  mode = 'repeat';
+  await assert.rejects(f.store.load(), /分页/);
+  assert.deepEqual(f.store.readCache(), original);
+  assert.deepEqual(createPublicPhotoSource(f.options).readCache(), original);
 });
 
 test('network failure retains only a still-valid cache and allows a later retry', async () => {

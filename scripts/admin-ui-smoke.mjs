@@ -13,6 +13,8 @@ const makePhotos = (status, count, title) => Array.from({ length: count }, (_, i
   image_url: image, thumbnail_url: image,
 }));
 const photos = [...makePhotos('approved', 3, '已审核作品'), ...makePhotos('pending', 41, '待审作品'), ...makePhotos('rejected', 25, '退回作品')];
+const legacyFilm = photos.find((photo) => photo.id === 'approved-1');
+Object.assign(legacyFilm, { category: '  胶片 ', tags: '旅行, film_stock:Kodak Gold 200' });
 photos.find((photo) => photo.id === 'approved-2').film_stock = 'Fuji C200';
 photos.find((photo) => photo.id === 'pending-2').film_stock = 'Kodak Gold 200';
 photos.find((photo) => photo.id === 'rejected-2').tags = '旅行, film_stock:FUJIFILM SIMPLE ACE 400';
@@ -20,6 +22,9 @@ const writes = [];
 let heldSave = null;
 let holdSave = false;
 let failSave = false;
+let noMatch = false;
+let failRead = false;
+let reads = 0;
 const browser = await chromium.launch({ headless: true });
 let page;
 
@@ -45,10 +50,14 @@ try {
     const respond = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
     if (request.url() === image) return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#7c938b"/></svg>' });
     if (url.pathname === '/api/auth/verify') return respond({ success: true, user: { username: 'admin' } });
-    if (url.pathname === '/api/admin/photos' && request.method() === 'GET') return respond({ success: true, data: photos });
-    if (url.pathname === '/api/admin/photos/upsert' || (url.pathname.startsWith('/api/admin/photos/') && request.method() === 'PATCH')) {
+    if (url.pathname === '/api/admin/photos' && request.method() === 'GET') {
+      reads++;
+      if (failRead) return respond({ error: '模拟列表刷新失败' }, 503);
+      return respond({ success: true, data: photos });
+    }
+    if (url.pathname.startsWith('/api/admin/photos/') && request.method() === 'PATCH') {
       const patch = request.postDataJSON();
-      const id = patch.id || decodeURIComponent(url.pathname.split('/').pop());
+      const id = decodeURIComponent(url.pathname.split('/').pop());
       const photo = photos.find((item) => item.id === id);
       assert.ok(photo, `Unknown photo ${id}`);
       writes.push({ id, patch });
@@ -56,6 +65,7 @@ try {
         await new Promise((resolve) => { heldSave = resolve; });
       }
       if (failSave) return respond({ error: '模拟保存失败' }, 500);
+      if (noMatch) return respond({ success: true, data: [] });
       Object.assign(photo, patch);
       return respond({ success: true, data: [photo] });
     }
@@ -63,7 +73,7 @@ try {
     return respond([]);
   });
 
-  await page.goto(`${baseUrl}/#/admin`, { waitUntil: 'networkidle' });
+  await page.goto(`${baseUrl}/#/admin`, { waitUntil: 'networkidle', timeout: 90000 });
   const tabs = page.locator('.admin-tabs');
   const items = page.locator('.admin-list-item');
   const modal = page.locator('.edit-modal-content');
@@ -75,6 +85,7 @@ try {
   await openTab('已审核');
   await waitForItems(3);
   await items.first().getByRole('button', { name: /编辑/ }).click();
+  assert.equal(await modal.getByRole('combobox', { name: '胶卷', exact: true }).inputValue(), 'Kodak Gold 200');
   await modal.getByPlaceholder('请输入作品标题').fill('保存后的标题');
   holdSave = true;
   // Two clicks in the same event turn must still produce only one request.
@@ -92,7 +103,10 @@ try {
   holdSave = false;
   heldSave();
   await modal.waitFor({ state: 'hidden' });
-  assert.equal(photos.find((photo) => photo.id === 'approved-1').title, '保存后的标题');
+  assert.equal(legacyFilm.title, '保存后的标题');
+  assert.equal(legacyFilm.category, 'film');
+  assert.equal(legacyFilm.film_stock, 'Kodak Gold 200');
+  assert.equal(legacyFilm.tags, '旅行, film_stock:Kodak Gold 200');
 
   await items.nth(1).getByRole('button', { name: /编辑/ }).click();
   await modal.getByPlaceholder('请输入作品标题').fill('失败后保留的编辑');
@@ -106,6 +120,11 @@ try {
   await page.waitForTimeout(2100);
   assert.equal(await modal.getByText('保存失败：模拟保存失败', { exact: true }).count(), 1);
   failSave = false;
+  noMatch = true;
+  await modal.getByRole('button', { name: '保存', exact: true }).click();
+  await modal.getByText('保存失败：无法确认作品更新结果，请刷新列表', { exact: true }).waitFor();
+  assert.equal(await modal.getByPlaceholder('请输入作品标题').inputValue(), '失败后保留的编辑');
+  noMatch = false;
   await modal.getByRole('button', { name: '保存', exact: true }).click();
   await modal.waitFor({ state: 'hidden' });
 
@@ -114,7 +133,13 @@ try {
   await page.getByRole('button', { name: '下一页', exact: true }).click();
   await page.getByRole('button', { name: '下一页', exact: true }).click();
   await waitForItems(1);
+  const concurrentEdit = photos.find((photo) => photo.id === 'pending-41');
+  Object.assign(concurrentEdit, { title: '另一窗口修改的标题', hidden: true });
   await items.first().getByRole('button', { name: '✓ 通过', exact: true }).click();
+  await page.getByText('作品已通过审核', { exact: true }).waitFor();
+  assert.deepEqual(writes.at(-1), { id: concurrentEdit.id, patch: { status: 'approved', reject_reason: null } });
+  assert.equal(concurrentEdit.title, '另一窗口修改的标题');
+  assert.equal(concurrentEdit.hidden, true);
   await waitForItems(20);
   await assertPending();
   assert.match(await page.locator('.admin-pagination').innerText(), /第 2 \/ 2 页/);
@@ -127,6 +152,7 @@ try {
   await search.fill('待审作品 02');
   await waitForItems(1);
   await items.first().getByRole('button', { name: '✕ 拒绝', exact: true }).click();
+  await page.getByText('作品已拒绝', { exact: true }).waitFor();
   await page.getByText('没有找到匹配的作品', { exact: true }).waitFor();
   await assertPending();
   await page.getByRole('button', { name: '清除筛选', exact: true }).click();
@@ -134,12 +160,14 @@ try {
   await page.getByRole('button', { name: '下一页', exact: true }).click();
   await waitForItems(18);
   const batchStart = writes.length;
+  const readsBeforeBatch = reads;
   await page.getByRole('button', { name: '全选当前列表', exact: true }).click();
   await page.getByRole('button', { name: '批量通过', exact: true }).click();
-  await page.getByText('已通过 18 个作品', { exact: true }).waitFor({ timeout: 5000 });
+  await page.getByText('已通过 18 个作品', { exact: true }).waitFor();
   await waitForItems(20);
   await assertPending();
   assert.equal(writes.length - batchStart, 18, 'Batch approval must affect only the selected page');
+  assert.equal(reads - readsBeforeBatch, 1, 'Batch approval must refresh the list only once');
   assert.equal(photos.filter((photo) => photo.status === 'pending').length, 20);
   assert.equal(await page.locator('.admin-pagination').count(), 0);
   await items.first().getByRole('checkbox').check();
@@ -212,6 +240,23 @@ try {
   assert.equal(photos.find((photo) => photo.id === 'approved-2').film_stock, 'Ilford HP5 Plus 400');
   assert.match(photos.find((photo) => photo.id === 'approved-2').tags, /film_stock:Ilford HP5 Plus 400/);
 
+  // A deliberate category change removes the old stock, even when the next
+  // list request fails. Never encourage a second save of an accepted edit.
+  await items.filter({ hasText: legacyFilm.title }).getByRole('button', { name: /编辑/ }).click();
+  await modal.locator('.category-select-display').click();
+  await modal.locator('.admin-dropdown-item').filter({ hasText: /^最新$/ }).dispatchEvent('mousedown');
+  assert.equal(await editFilm.count(), 0);
+  const beforeSave = writes.length;
+  failRead = true;
+  await modal.getByRole('button', { name: '保存', exact: true }).click();
+  await modal.waitFor({ state: 'hidden' });
+  await page.getByText(/修改已保存，但列表刷新失败/).waitFor();
+  failRead = false;
+  assert.equal(writes.length, beforeSave + 1);
+  assert.equal(legacyFilm.category, 'latest');
+  assert.equal(legacyFilm.film_stock, null);
+  assert.equal(legacyFilm.tags, '旅行');
+
   if (artifactDir) await mkdir(artifactDir, { recursive: true });
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
@@ -239,6 +284,14 @@ try {
     assert.equal(header.overflow, false, `Page overflows at ${width}px`);
     if (artifactDir) await page.screenshot({ path: path.join(artifactDir, `admin-${width}.png`), fullPage: true });
   }
+  await openTab('待审核');
+  await waitForItems(19);
+  const readsBeforeReject = reads;
+  await page.getByRole('button', { name: '全选当前列表', exact: true }).click();
+  await page.getByRole('button', { name: '批量拒绝', exact: true }).click();
+  await page.getByText('已拒绝 19 个作品', { exact: true }).waitFor();
+  assert.equal(reads - readsBeforeReject, 1, 'Batch rejection must refresh the list only once');
+  assert.equal(photos.filter((photo) => photo.status === 'pending').length, 0);
   assert.deepEqual(errors, []);
   console.log('Admin UI checks passed: save locking and retry, review continuity, filtering, pagination, batch scope, film-stock history, and responsive header.');
 } catch (error) {

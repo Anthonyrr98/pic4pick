@@ -14,6 +14,8 @@ const photos = [
   status: 'approved', hidden: false, ...photo }));
 const browser = await chromium.launch({ headless: true });
 const errors = [];
+let elevationRequests = 0;
+let exifRequests = 0;
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   await context.addInitScript(() => {
@@ -31,9 +33,15 @@ try {
   });
   await context.route('**/rest/v1/**', route => route.fulfill({ json: [] }));
   await context.route('**/rest/v1/photos?**', route => route.fulfill({ json: photos }));
-  await context.route('https://details-test.invalid/**', route => route.fulfill({ body: image, contentType: 'image/png' }));
+  await context.route('https://details-test.invalid/**', route => {
+    if (['fetch', 'xhr'].includes(route.request().resourceType())) exifRequests++;
+    return route.fulfill({ body: image, contentType: 'image/png' });
+  });
   await context.route('https://*.is.autonavi.com/**', route => route.fulfill({ body: image, contentType: 'image/png' }));
-  await context.route('https://api.open-meteo.com/**', route => route.fulfill({ json: { elevation: [42] } }));
+  await context.route('https://api.open-meteo.com/**', route => {
+    elevationRequests++;
+    return route.fulfill({ json: { elevation: [42] } });
+  });
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(baseUrl, { waitUntil: 'networkidle' });
@@ -43,6 +51,7 @@ try {
   const opener = page.locator('.lightbox-details-trigger');
   assert.equal(await opener.getAttribute('aria-label'), '基本参数');
   assert.equal(await page.locator('.lightbox-action-group button').count(), 3, 'Parameters, spatial scene and download share one group');
+  assert.equal(exifRequests, 0, 'The lightbox alone does not read the original for EXIF');
   await opener.click();
   const sheet = page.getByRole('dialog', { name: '照片详情' });
   await sheet.waitFor();
@@ -111,6 +120,8 @@ try {
   assert.match(await sheet.innerText(), /Nikon FM2/);
   assert.equal(await sheet.getByRole('heading', { name: '光圈', exact: true }).count(), 0);
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'darkroom');
+  assert.equal(elevationRequests, 0, 'Known elevation or absent coordinates require no lookup');
+  assert.equal(exifRequests, 1, 'Reopening the same source reuses its GPS result');
   assert.deepEqual(errors, []);
   console.log('Photo details passed: six viewport sizes, map and thumbnail, coordinate hemispheres, rating, denied location and retry, scroll, focus and Escape, missing GPS and film metadata.');
 } finally {

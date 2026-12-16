@@ -3,7 +3,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import exifr from 'exifr';
+import { getOriginalMediaUrl } from '../../../utils/urlUtils';
 import { GalleryPhoto } from '../utils/photoDataUtils';
 import type { BrowserLocation } from '../utils/photoFilterUtils';
 export type { BrowserLocation } from '../utils/photoFilterUtils';
@@ -16,13 +16,12 @@ export interface ExifData {
 
 // 通过经纬度获取海拔（免费 API：Open-Meteo Elevation）
 export const useAltitudeFromCoords = (lat?: number | null, lon?: number | null) => {
-  const [altitude, setAltitude] = useState<number | null>(null);
+  const [result, setResult] = useState<{ lat: number; lon: number; value: number } | null>(null);
+  const altitude = result && result.lat === lat && result.lon === lon ? result.value : null;
 
   useEffect(() => {
-    if (lat == null || lon == null || Number.isNaN(lat) || Number.isNaN(lon)) {
-      setAltitude(null);
-      return;
-    }
+    if (altitude != null || lat == null || lon == null || !Number.isFinite(lat) || !Number.isFinite(lon)
+      || Math.abs(lat) > 90 || Math.abs(lon) > 180) return;
 
     const controller = new AbortController();
 
@@ -39,51 +38,55 @@ export const useAltitudeFromCoords = (lat?: number | null, lon?: number | null) 
         }
         const data = await response.json();
         const value = Array.isArray(data?.elevation) ? data.elevation[0] : data?.elevation;
-        setAltitude(typeof value === 'number' && Number.isFinite(value) ? value : null);
-      } catch (error) {
-        if ((error as Error).name === 'AbortError') return;
-        setAltitude(null);
-      }
+        if (!controller.signal.aborted && typeof value === 'number' && Number.isFinite(value)) {
+          setResult({ lat, lon, value });
+        }
+      } catch { /* Elevation is optional. Leave it unknown when offline. */ }
     };
 
     loadAltitude();
     return () => controller.abort();
-  }, [lat, lon]);
+  }, [lat, lon, altitude]);
 
   return altitude;
 };
 
-// 从图片读取 EXIF 数据
+// Cache just GPS fields, including a confirmed absence of GPS. Concurrent
+// viewers can share a read, but a failed request is retried on the next open.
+const exifReads = new Map<string, Promise<ExifData | null>>();
+
+function readExif(image: string) {
+  const existing = exifReads.get(image);
+  if (existing) return existing;
+  const request = import('exifr').then(async ({ default: exifr }) => {
+    const exif = await exifr.parse(image, { gps: true, translateKeys: false });
+    const latitude = exif?.latitude ?? exif?.GPSLatitude;
+    const longitude = exif?.longitude ?? exif?.GPSLongitude;
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)
+      || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
+    return { latitude, longitude, GPSAltitude: exif.GPSAltitude };
+  }).catch(() => {
+    if (exifReads.get(image) === request) exifReads.delete(image);
+    return null;
+  });
+  if (exifReads.size >= 64) exifReads.delete(exifReads.keys().next().value!);
+  exifReads.set(image, request);
+  return request;
+}
+
 export const useExifData = (photo: GalleryPhoto | null) => {
   const [loaded, setLoaded] = useState<{ image: string; data: ExifData | null } | null>(null);
-  const image = photo?.image;
+  const image = photo?.image ? getOriginalMediaUrl(photo) : '';
 
   useEffect(() => {
     if (!image) return;
     let cancelled = false;
 
-    const loadExif = async () => {
-      try {
-        const exif = await exifr.parse(image, {
-          gps: true,
-          translateKeys: false,
-        });
-        const latitude = exif?.latitude ?? exif?.GPSLatitude;
-        const longitude = exif?.longitude ?? exif?.GPSLongitude;
-        const valid = Number.isFinite(latitude) && Number.isFinite(longitude)
-          && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
-        if (!cancelled) setLoaded({ image, data: valid ? { latitude, longitude, GPSAltitude: exif.GPSAltitude } : null });
-      } catch (error) {
-        console.log('无法读取EXIF数据，使用照片数据中的地理位置');
-        if (!cancelled) setLoaded({ image, data: null });
-      }
-    };
-
-    loadExif();
+    void readExif(image).then(data => { if (!cancelled) setLoaded({ image, data }); });
     return () => { cancelled = true; };
   }, [image]);
 
-  return loaded?.image === image ? loaded?.data ?? null : null;
+  return { data: loaded && loaded.image === image ? loaded.data : null, ready: !image || loaded?.image === image };
 };
 
 // 获取浏览器位置

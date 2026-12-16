@@ -3,6 +3,7 @@ import '../../App.css';
 import './galleryBackdrop.css';
 import './photoLightbox.css';
 import { getSupabaseClient } from '../../utils/supabaseClient';
+import { getFilmStockFromPhoto } from '../../utils/photoCategories';
 import {
   BRAND_LOGO_EVENT,
   BRAND_LOGO_STORAGE_KEY,
@@ -18,7 +19,7 @@ import { handleError, safeSync, ErrorType } from '../../utils/errorHandler';
 // 鈹€鈹€ 妯″潡鍖栧瓙妯″潡
 import { calculateDistance, decimalToDMS } from './utils/geoUtils';
 import { getShotTimeInfo } from './utils/timeUtils';
-import { filterAndSortPhotos } from './utils/photoFilterUtils';
+import { createRandomOrder, filterAndSortPhotos } from './utils/photoFilterUtils';
 import { usePhotoData, useLikePhoto } from './hooks/usePhotoData';
 import { useExifData, useBrowserLocation, useAltitudeFromCoords } from './hooks/useExifAndLocation';
 import { preloadConfiguredMap } from '../../utils/amapLoader';
@@ -34,7 +35,7 @@ import {
 } from '../../utils/urlUtils';
 import { TabStrip } from './components/TabStrip';
 import { PhotoGrid } from './components/PhotoGrid';
-import { FilmControlFrame, FilmFrameEdges, getFilmFrameStock } from './components/FilmFrame';
+import { FilmControlFrame, FilmFrameEdges, filmFrameOrientation, getFilmFrameStock } from './components/FilmFrame';
 import { LocationPanel } from './components/LocationPanel';
 import { ThemeSwitcher } from '../../themes/ThemeSwitcher';
 import { useTheme } from '../../themes/ThemeContext';
@@ -91,18 +92,6 @@ const formatSyncTime = (timestamp) => {
   }).format(new Date(timestamp));
 };
 
-const getFilmStockFromPhoto = (photo) => {
-  const direct = String(photo?.filmStock || '').trim();
-  if (direct) return direct;
-
-  const tag = String(photo?.tags || '')
-    .split(',')
-    .map((item) => item.trim())
-    .find((item) => item.toLowerCase().startsWith('film_stock:'));
-
-  return tag ? tag.slice('film_stock:'.length).trim() : '';
-};
-
 const setMetaAttribute = (selector, attr, value) => {
   const node = document.head.querySelector(selector);
   if (node && value) node.setAttribute(attr, value);
@@ -143,6 +132,12 @@ function ExploreViewPending() {
 
 export function GalleryPage() {
   const supabase = getSupabaseClient();
+  const {
+    approvedPhotos: rows, setApprovedPhotos, isPhotoDataLoading, lastPhotoDataLoadedAt, supabaseError,
+  } = usePhotoData(supabase);
+  const { approvedPhotos, likedPhotoIds, handleToggleLike, likeError } = useLikePhoto(supabase, rows, setApprovedPhotos);
+  const allPhotos = useMemo(() => approvedPhotos.filter((p) => !p.hidden), [approvedPhotos]);
+  const [randomOrder, setRandomOrder] = useState(null);
 
   // 鈹€鈹€ 瑙嗗浘 & 绛涢€夌姸鎬?
   const [activeFilter, setActiveFilter] = useState('latest');
@@ -185,7 +180,7 @@ export function GalleryPage() {
   }, []);
   const lightboxPresent = useAnimatedPresence(lightboxOpen, lightboxRef, { onExited: finishLightboxClose });
   const spatialScene = useSpatialScene(lightboxOpen ? lightboxPhoto?.id : null, lightboxImageRef, lightboxMediaRef, spatialCanvasRef);
-  const isFilmPortrait = isFilmSection && lightboxAspectRatio > 0 && lightboxAspectRatio < 1 && !lightboxPreviewFailed;
+  const isFilmPortrait = isFilmSection && filmFrameOrientation(lightboxAspectRatio) === 'portrait' && !lightboxPreviewFailed;
 
   // 鈹€鈹€ 鍝佺墝鐘舵€?
   const [brandLogo, setBrandLogo] = useState(() => getStoredBrandLogo());
@@ -196,6 +191,31 @@ export function GalleryPage() {
   // 鈹€鈹€ 鍙戠幇瑙嗗浘闈㈡澘鐘舵€?
   const [locationPanel, setLocationPanel] = useState(null);
 
+  // Cache invalidation can temporarily clear the list. Only a replacement
+  // snapshot can tell us that an open photo has actually been unpublished.
+  useLayoutEffect(() => {
+    if (lastPhotoDataLoadedAt == null || (!lightboxPhoto && !locationPanel)) return;
+    const current = new Map(allPhotos.map(photo => [photo.id, photo]));
+    if (lightboxPhoto) {
+      const next = current.get(lightboxPhoto.id);
+      if (!next) {
+        setShowPhotoDetails(false);
+        setLightboxOpen(false);
+        setLightboxPhoto(null);
+        lightboxSourceRef.current = null;
+      } else if (next !== lightboxPhoto) {
+        if (next.image !== lightboxPhoto.image || next.thumbnail !== lightboxPhoto.thumbnail) {
+          setLightboxPreviewFailed(false);
+        }
+        setLightboxPhoto(next);
+      }
+    }
+    if (locationPanel?.photos.some(photo => current.get(photo.id) !== photo)) {
+      const photos = locationPanel.photos.map(photo => current.get(photo.id)).filter(Boolean);
+      setLocationPanel(photos.length ? { ...locationPanel, photos } : null);
+    }
+  }, [allPhotos, lastPhotoDataLoadedAt, lightboxPhoto, locationPanel]);
+
   // 鈹€鈹€ 鍒嗛〉
   const [displayedCount, setDisplayedCount] = useState(12);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
@@ -205,30 +225,28 @@ export function GalleryPage() {
     prepareLayoutRef.current?.(filter);
     // Commit the new filter and its first page together, before Flip measures.
     setDisplayedCount(12);
+    setRandomOrder(filter === 'random' && allPhotos.length ? createRandomOrder(allPhotos) : null);
     setActiveFilter(filter);
-  }, [activeFilter]);
+  }, [activeFilter, allPhotos]);
 
-  // 鈹€鈹€ 鏁版嵁 Hooks
-  const {
-    approvedPhotos,
-    setApprovedPhotos,
-    isPhotoDataLoading,
-    lastPhotoDataLoadedAt,
-    supabaseError,
-  } = usePhotoData(supabase);
-  const { likedPhotoIds, handleToggleLike } = useLikePhoto(supabase, setApprovedPhotos);
+  useLayoutEffect(() => {
+    if (activeFilter === 'random' && !randomOrder && allPhotos.length) {
+      setRandomOrder(createRandomOrder(allPhotos));
+    }
+  }, [activeFilter, randomOrder, allPhotos]);
+
   const { browserLocation, requestLocation, locationStatus } = useBrowserLocation();
-  const exifData = useExifData(lightboxPhoto);
+  const { data: exifData, ready: exifReady } = useExifData(showPhotoDetails ? lightboxPhoto : null);
   const geoLat = exifData?.latitude ?? lightboxPhoto?.latitude ?? null;
   const geoLon = exifData?.longitude ?? lightboxPhoto?.longitude ?? null;
   const photoAddress = usePhotoAddress(geoLat, geoLon, exifData ? 'gps' : 'autonavi', Boolean(showPhotoDetails));
-  const altitudeFromApi = useAltitudeFromCoords(geoLat, geoLon);
+  const needsAltitude = showPhotoDetails && exifReady && exifData?.GPSAltitude == null && lightboxPhoto?.altitude == null;
+  const altitudeFromApi = useAltitudeFromCoords(needsAltitude ? geoLat : null, needsAltitude ? geoLon : null);
 
   // 鈹€鈹€ 娲剧敓鏁版嵁
-  const allPhotos = useMemo(() => approvedPhotos.filter((p) => !p.hidden), [approvedPhotos]);
   const filteredPhotos = useMemo(
-    () => filterAndSortPhotos(allPhotos, activeFilter, browserLocation, calculateDistance),
-    [allPhotos, activeFilter, browserLocation]
+    () => filterAndSortPhotos(allPhotos, activeFilter, browserLocation, calculateDistance, randomOrder),
+    [allPhotos, activeFilter, browserLocation, randomOrder]
   );
   const galleryBackdropPhoto = filteredPhotos[0];
   const galleryBackdropSrc = galleryBackdropPhoto
@@ -397,7 +415,7 @@ export function GalleryPage() {
 
   const handleDownloadOriginal = useCallback(async () => {
     if (!lightboxPhoto?.image) return;
-    const originalUrl = getDirectMediaUrl(lightboxPhoto.image);
+    const originalUrl = getOriginalMediaUrl(lightboxPhoto);
     if (!originalUrl) return;
     try {
       const response = await fetch(originalUrl);
@@ -406,7 +424,8 @@ export function GalleryPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      const ext = originalUrl.split('.').pop()?.split('?')[0] || 'jpg';
+      const path = new URL(getDirectMediaUrl(originalUrl), window.location.href).pathname;
+      const ext = path.match(/\.([a-z0-9]+)$/i)?.[1] || 'jpg';
       const safeTitle = (lightboxPhoto.title || 'photo').replace(/[\\/:*?"<>|]/g, '_');
       a.download = `${safeTitle}.${ext}`;
       document.body.appendChild(a);
@@ -468,7 +487,7 @@ export function GalleryPage() {
 
     dialog?.addEventListener('keydown', trapFocus);
     return () => dialog?.removeEventListener('keydown', trapFocus);
-  }, [lightboxPhoto, lightboxPresent]);
+  }, [lightboxPhoto?.id, lightboxPresent]);
 
   useEffect(() => {
     const handleKey = (e) => {
@@ -633,11 +652,11 @@ export function GalleryPage() {
       </header>
 
       <main className={activeView === 'explore-view' ? 'explore-fullscreen' : ''}>
-        {supabase && supabaseError && (
-          <div style={{ margin: '0 0 16px', padding: '12px 16px', borderRadius: '10px',
+        {supabase && (supabaseError || likeError) && (
+          <div role="status" style={{ margin: '0 0 16px', padding: '12px 16px', borderRadius: '10px',
             border: '1px solid var(--border)', background: 'rgba(255,255,255,0.05)',
             color: 'var(--warning)', fontSize: '0.9rem' }}>
-            {supabaseError}
+            {[supabaseError, likeError].filter(Boolean).join(' ')}
           </div>
         )}
 
@@ -682,7 +701,7 @@ export function GalleryPage() {
             <Suspense fallback={<ExploreViewPending />}>
               <ExploreView
                 isActive={activeView === 'explore-view'}
-                approvedPhotos={approvedPhotos}
+                approvedPhotos={allPhotos}
                 allPhotos={allPhotos}
                 isLoading={isPhotoDataLoading}
                 browserLocation={browserLocation}

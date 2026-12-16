@@ -2,39 +2,23 @@
  * 照片加载和点赞相关 Hooks
  */
 
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { Storage, STORAGE_KEYS } from '../../../utils/storage';
 import { ensureHttps } from '../../../utils/urlUtils';
-import { handleError, safeAsync, ErrorType } from '../../../utils/errorHandler';
+import { handleError, ErrorType } from '../../../utils/errorHandler';
 import { getApiUrl } from '../../../utils/apiUrl';
 import { GalleryPhoto } from '../utils/photoDataUtils';
-import { normalizePhotoCategory } from '../../../utils/photoCategories';
+import { getPhotoClassification } from '../../../utils/photoCategories';
 import { getPublicPhotoSource, PUBLIC_PHOTOS_INVALIDATED_EVENT } from '../../../utils/galleryPhotoSource';
 import { PUBLIC_PHOTO_CACHE_KEY, PUBLIC_PHOTO_REFRESH_INTERVAL_MS } from '../../../utils/publicPhotoData';
-
-
-
-const updatePhotoLike = async (photoId: string, delta: number) => {
-  const response = await fetch(getApiUrl(`/api/photos/${encodeURIComponent(photoId)}/likes`), {
-    method: 'PATCH',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ delta }),
-  });
-
-  if (!response.ok) {
-    const data = await response.json().catch(() => null);
-    throw new Error(data?.error || `点赞更新失败: ${response.status}`);
-  }
-};
+import { createLikeId, pendingLike, sendLike, type LikeOperation } from '../../../utils/photoLikeOperations';
 
 // 从 localStorage 加载审核通过的作品
 const loadApprovedPhotos = (): GalleryPhoto[] => {
   const photos = Storage.get(STORAGE_KEYS.APPROVED_PHOTOS, []);
   return (Array.isArray(photos) ? photos : []).map((photo: any) => ({
     ...photo,
-    category: normalizePhotoCategory(photo.category),
+    ...getPhotoClassification(photo),
     mood: photo.mood === '精选' ? '原创作品' : photo.mood,
     image: ensureHttps(photo.image || ''),
     thumbnail: ensureHttps(photo.thumbnail || photo.preview || ''),
@@ -170,47 +154,97 @@ export const usePhotoData = (supabase: any) => {
   return { approvedPhotos, setApprovedPhotos, isPhotoDataLoading, lastPhotoDataLoadedAt, supabaseError };
 };
 
-// 点赞功能
-export const useLikePhoto = (supabase: any, setApprovedPhotos: React.Dispatch<React.SetStateAction<GalleryPhoto[]>>) => {
-  const [likedPhotoIds, setLikedPhotoIds] = useState<string[]>(() => {
-    return Storage.get(STORAGE_KEYS.LIKED_PHOTOS, []);
-  });
+const readLikedPhotos = (fallback: string[] = []): string[] => {
+  const saved = Storage.get(STORAGE_KEYS.LIKED_PHOTOS, fallback);
+  return Array.isArray(saved) ? saved.filter(id => typeof id === 'string') : fallback;
+};
+
+// Keep pending feedback separate from the last confirmed list. A failed
+// operation then rolls back without undoing a concurrent gallery refresh.
+export function useLikePhoto(supabase: unknown, photos: GalleryPhoto[],
+  setApprovedPhotos: React.Dispatch<React.SetStateAction<GalleryPhoto[]>>) {
+  const [confirmed, setConfirmed] = useState(() => readLikedPhotos());
+  const confirmedRef = useRef(confirmed);
+  const [active, setActive] = useState(new Map<string, LikeOperation>());
+  const [likeError, setLikeError] = useState('');
+  const inFlight = useRef(new Set<string>());
+  const retry = useRef(new Map<string, LikeOperation>());
 
   useEffect(() => {
-    Storage.set(STORAGE_KEYS.LIKED_PHOTOS, likedPhotoIds);
-  }, [likedPhotoIds]);
+    const sync = (event: StorageEvent) => {
+      if (!event.key || event.key === STORAGE_KEYS.LIKED_PHOTOS) {
+        confirmedRef.current = readLikedPhotos();
+        setConfirmed(confirmedRef.current);
+      }
+      if (!event.key) retry.current.clear();
+      else if (event.key.startsWith(STORAGE_KEYS.PENDING_LIKE_PREFIX)) retry.current.delete(event.key);
+    };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
 
-  const handleToggleLike = useCallback(
-    async (photo: GalleryPhoto) => {
-      if (!photo?.id || !supabase) return;
-
-      const alreadyLiked = likedPhotoIds.includes(photo.id);
-      const delta = alreadyLiked ? -1 : 1;
-
-      // 本地乐观更新
-      setApprovedPhotos((prev) =>
-        prev.map((p) =>
-          p.id === photo.id ? { ...p, likes: Math.max(0, (p.likes || 0) + delta) } : p
-        )
-      );
-
-      setLikedPhotoIds((prev) =>
-        alreadyLiked ? prev.filter((id) => id !== photo.id) : [...prev, photo.id]
-      );
-
-      await safeAsync(
-        async () => {
-          await updatePhotoLike(photo.id, delta);
-        },
-        {
-          context: 'handleToggleLike',
-          silent: true,
-          throwError: false,
+  const handleToggleLike = useCallback(async (photo: GalleryPhoto) => {
+    const id = photo?.id;
+    if (!id || !supabase || inFlight.current.has(id)) return;
+    const source = getPublicPhotoSource();
+    const url = getApiUrl(`/api/v2/photos/${encodeURIComponent(id)}/likes`);
+    const key = STORAGE_KEYS.PENDING_LIKE_PREFIX + url;
+    const previous = pendingLike(retry.current.get(key) ?? Storage.get(key));
+    const liked = confirmedRef.current.includes(id);
+    const operation: LikeOperation = previous ?? {
+      operationId: createLikeId(), delta: liked ? -1 : 1, createdAt: Date.now(),
+    };
+    inFlight.current.add(id);
+    retry.current.set(key, operation);
+    Storage.set(key, operation);
+    // A resumed operation may already be included in the latest gallery count.
+    if (!previous) setActive(prev => new Map(prev).set(id, operation));
+    setLikeError('');
+    try {
+      const outcome = await sendLike(url, id, operation, Boolean(previous));
+      if (outcome.kind === 'uncertain') {
+        setLikeError('暂时无法确认点赞结果，请再次点击同一张照片的爱心重试。');
+        return;
+      }
+      if (outcome.kind === 'confirmed') {
+        const likedIds = new Set(confirmedRef.current);
+        if (operation.delta === 1) likedIds.add(id);
+        else likedIds.delete(id);
+        const next = [...likedIds];
+        confirmedRef.current = next;
+        Storage.set(STORAGE_KEYS.LIKED_PHOTOS, next);
+        setConfirmed(next);
+        if (source && source === getPublicPhotoSource()) {
+          source.confirmLikes(id, outcome.likes);
+          setApprovedPhotos(rows => rows.map(row => row.id === id ? { ...row, likes: outcome.likes } : row));
         }
-      );
-    },
-    [likedPhotoIds, supabase, setApprovedPhotos]
-  );
+      } else {
+        setLikeError('点赞更新失败，请稍后重试。');
+      }
+      retry.current.delete(key);
+      if (pendingLike(Storage.get(key))?.operationId === operation.operationId) Storage.remove(key);
+    } finally {
+      setActive(prev => {
+        const next = new Map(prev);
+        next.delete(id);
+        return next;
+      });
+      inFlight.current.delete(id);
+    }
+  }, [setApprovedPhotos, supabase]);
 
-  return { likedPhotoIds, handleToggleLike };
-};
+  const likedPhotoIds = useMemo(() => {
+    const ids = new Set(confirmed);
+    for (const [id, op] of active) {
+      if (op.delta === 1) ids.add(id);
+      else ids.delete(id);
+    }
+    return [...ids];
+  }, [confirmed, active]);
+  const approvedPhotos = useMemo(() => active.size ? photos.map(photo => {
+    const op = active.get(photo.id);
+    return op ? { ...photo, likes: Math.max(0, photo.likes + op.delta) } : photo;
+  }) : photos, [active, photos]);
+
+  return { approvedPhotos, likedPhotoIds, handleToggleLike, likeError };
+}

@@ -44,7 +44,8 @@ export const requestAdminApi = async (path, options = {}) => {
 
 export const fetchAdminPhotos = async () => {
   const payload = await requestAdminApi('/api/admin/photos');
-  return payload.data || [];
+  if (!Array.isArray(payload?.data)) throw new Error('作品列表返回格式错误');
+  return payload.data;
 };
 
 export const createAdminPhoto = async (photo, uploadId) => {
@@ -55,20 +56,17 @@ export const createAdminPhoto = async (photo, uploadId) => {
   return payload.data;
 };
 
-export const upsertAdminPhoto = async (photo) => {
-  const payload = await requestAdminApi('/api/admin/photos/upsert', {
-    method: 'POST',
-    body: photo,
-  });
-  return payload.data;
-};
-
 export const updateAdminPhoto = async (id, patch) => {
   const payload = await requestAdminApi(`/api/admin/photos/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: patch,
   });
-  return payload.data;
+  const rows = payload?.data;
+  if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.id !== id
+      || (patch.status && rows[0].status !== patch.status)) {
+    throw new Error('无法确认作品更新结果，请刷新列表');
+  }
+  return rows;
 };
 
 export const deleteAdminPhoto = async (id) => {

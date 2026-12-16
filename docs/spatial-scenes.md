@@ -20,7 +20,7 @@
 
 电脑离线或 worker 关闭时，新任务保留在数据库。已完成的结果继续从云端读取。空闲 60 秒后终止模型进程释放 GPU，空闲查询间隔降至 30 秒；有任务时重新加载模型。首次请求包含初始化成本，不能按样片预热后的 1.7 秒估算。
 
-worker 每小时清理 OSS 深度目录和兼容存储中超过一小时且没有结果记录引用的旧文件，保留刚上传但尚未提交的文件，避免与发布竞态。删除和替换后的孤立文件会在电脑在线时清理。
+worker 启动时和此后每小时扫描 OSS 深度目录与兼容存储，仅清理超过一小时的孤立深度图。它按照片 ID 分页读取并核对记录总数，保留已引用文件和当前生成版本，包括仍在处理的任务。删除前还会分批复查候选文件对应的照片。任一页查询失败、数量对不上或复查失败时，本轮不删除文件，推理任务仍可继续。
 
 ## 本机运行
 
@@ -36,7 +36,7 @@ worker 每小时清理 OSS 深度目录和兼容存储中超过一小时且没�
 
 主迁移为 `supabase/migrations/20261012154139_sharpdepth_spatial_jobs.sql`，另有 `20261012162348_spatial_expired_lease_recovery.sql` 处理最后一次尝试的过期租约。它们创建队列、公开结果投影、受限 Storage 读取策略、任务 RPC 和照片触发器。线上应先应用迁移，再启动 worker，最后发布前端。
 
-worker 使用本机已有 `server/.env` 中的 `SUPABASE_URL`、`SUPABASE_SERVICE_ROLE_KEY` 和 `ALIYUN_OSS_*` 配置；不把密钥放进 `VITE_*`、网页或 Git。图片下载只允许配置的 HTTPS 照片存储主机及 `origin/`、`ore/`、`pic4pick/` 路径，不跟随重定向，输入最多 50 MiB。
+worker 使用本机已有 `server/.env` 中的 `SUPABASE_URL`、`SUPABASE_SERVICE_ROLE_KEY` 和 `ALIYUN_OSS_*` 配置，不把密钥放进 `VITE_*`、网页或 Git。图片下载只允许配置的 HTTPS 照片存储主机及 `origin/`、`ore/`、`pic4pick/` 路径，不跟随重定向。原图按流写入临时文件，响应头和实际接收的字节数均受 100 MiB 上限约束，与后台上传限制一致。
 
 可选本机配置：
 
@@ -59,6 +59,7 @@ node scripts/spatial-gpu/worker.mjs --once
 
 ## 验证和发布
 
+- `node --test scripts/spatial-worker.test.mjs` 在离线环境下验证深度图清理、分页异常和原图大小限制，无需启动 GPU 或连接云端。
 - `node --test scripts/spatial-input.test.mjs scripts/precomputed-spatial-depth.test.mjs`：取消、版本缓存、后台等待、离线提示、尺寸检查及姿态映射。
 - `scripts/spatial-gpu/db-contract-test.sql`：临时事务验证领取、重试、旧租约、照片替换、隐藏访问、匿名权限与删除级联，最终回滚。
 - `scripts/spatial-smoke.mjs`：自动化 UI 回归使用云端结果接口的受控网络响应；真实 GPU 计算由 worker 单独验证。

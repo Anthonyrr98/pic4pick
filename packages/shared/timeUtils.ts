@@ -13,14 +13,19 @@ export const getShotTimeInfo = (shotDateValue: string | null | undefined): ShotT
     return { yearsAgoText: '未知', dateText: '拍摄日期未设置' };
   }
 
+  // A SQL date represents a calendar day. JS parses ISO dates at UTC midnight.
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(shotDateValue);
   const date = new Date(shotDateValue);
-  if (Number.isNaN(date.getTime())) {
+  if (Number.isNaN(date.getTime()) || (dateOnly && date.toISOString().slice(0, 10) !== shotDateValue)) {
     return { yearsAgoText: '未知', dateText: '拍摄日期格式不正确' };
   }
 
+  const year = dateOnly ? date.getUTCFullYear() : date.getFullYear();
+  const month = (dateOnly ? date.getUTCMonth() : date.getMonth()) + 1;
+  const day = dateOnly ? date.getUTCDate() : date.getDate();
   const now = new Date();
   // 按自然年展示“几年前”：跨年即计入一年，避免出现“2025年在2026年仍显示今年”
-  const diffYears = now.getFullYear() - date.getFullYear();
+  const diffYears = now.getFullYear() - year;
 
   let yearsAgoText: string;
   if (diffYears < 0) {
@@ -33,9 +38,6 @@ export const getShotTimeInfo = (shotDateValue: string | null | undefined): ShotT
     yearsAgoText = `${diffYears} 年前`;
   }
 
-  const year = date.getFullYear();
-  const month = date.getMonth() + 1;
-  const day = date.getDate();
   const dateText = `${year}年${month}月${day}日`;
 
   return { yearsAgoText, dateText };

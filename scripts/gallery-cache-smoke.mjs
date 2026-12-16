@@ -13,10 +13,13 @@ const errors = [];
 let requests = 0;
 let hold = false;
 let fail = false;
+let confirmLike;
+const firstLike = new Promise(resolve => { confirmLike = resolve; });
 let rows = [photo('one'), photo('two'), photo('three')];
 
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
+  context.setDefaultNavigationTimeout(120_000);
   await context.addInitScript(({ baseUrl }) => {
     localStorage.setItem('pic4pick_env_overrides', JSON.stringify({
       VITE_SUPABASE_URL: 'https://gallery-cache-test.invalid', VITE_SUPABASE_ANON_KEY: 'sb_publishable_test',
@@ -34,10 +37,14 @@ try {
       return;
     }
     if (url.pathname.startsWith('/api/admin/photos/')) {
-      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ success: true, data: [] }) });
+      return route.fulfill({ json: { success: true, data: [{ id: 'current', hidden: true }] } });
     }
-    if (/^\/api\/photos\/[^/]+\/likes$/.test(url.pathname)) {
-      return route.fulfill({ contentType: 'application/json', body: '{"success":true}' });
+    if (/^\/api\/v2\/photos\/[^/]+\/likes$/.test(url.pathname)) {
+      await firstLike;
+      const id = url.pathname.split('/')[4];
+      const row = rows.find(photo => photo.id === id);
+      row.likes = (row.likes || 0) + route.request().postDataJSON().delta;
+      return route.fulfill({ json: { success: true, data: { id, likes: row.likes } } });
     }
     if (url.origin === new URL(baseUrl).origin) return route.continue();
     if (url.pathname === '/photo.svg') return route.fulfill({ contentType: 'image/svg+xml',
@@ -63,6 +70,9 @@ try {
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.waitForTimeout(100);
   assert.equal(await firstCard.locator('.like-badge-count').textContent(), '1', 'A focus check keeps optimistic likes');
+  confirmLike();
+  await page.waitForFunction(() => localStorage.getItem('camarts_liked_photos') === '["one"]');
+  const beforeRevalidation = requests;
 
   // Keep the revalidation request pending for ten seconds. The cached cards must
   // remain visible throughout, then be replaced by the server's current list.
@@ -79,7 +89,7 @@ try {
   releases.splice(0).forEach(resolve => resolve());
   await page.getByRole('heading', { name: '新增作品', exact: true }).waitFor();
   assert.equal(await page.locator('.photo-card').count(), 2);
-  assert.equal(requests, 2);
+  assert.equal(requests, beforeRevalidation + 1);
   console.log(JSON.stringify({ scenario: '10-second revalidation', cachedRenderMs, cards: 2, requests }));
 
   // A failed revalidation must retain a usable cache, with a visible error.
@@ -115,6 +125,8 @@ try {
   other.on('pageerror', error => errors.push(error.message));
   await other.goto(baseUrl, { waitUntil: 'networkidle' });
   await other.getByRole('heading', { name: '当前公开作品', exact: true }).waitFor();
+  await other.locator('.photo-card').first().click();
+  await other.locator('.lightbox.active .lightbox-download').waitFor();
   rows = [];
   await page.evaluate(async () => {
     localStorage.setItem('auth_token', 'cache-test-admin');
@@ -125,6 +137,8 @@ try {
   await other.getByText('暂无符合条件的照片', { exact: true }).waitFor();
   assert.equal(await page.locator('.photo-card').count(), 0);
   assert.equal(await other.locator('.photo-card').count(), 0);
+  await other.locator('.lightbox.active').waitFor({ state: 'detached' });
+  assert.equal(await other.locator('.lightbox-download').count(), 0);
   hold = true;
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.getByText('暂无符合条件的照片', { exact: true }).waitFor();
@@ -134,6 +148,7 @@ try {
   assert.deepEqual(errors, []);
   console.log('Gallery cache checks passed: warm visit, background update, offline, expiry, admin invalidation and cross-tab updates.');
 } finally {
+  confirmLike();
   releases.splice(0).forEach(resolve => resolve());
   await browser.close();
 }

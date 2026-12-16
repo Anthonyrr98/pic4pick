@@ -150,6 +150,9 @@ export function FilmControlFrame() {
   );
 }
 
+export const filmFrameOrientation = (aspectRatio: number | null) =>
+  aspectRatio != null && aspectRatio > 0 && aspectRatio < 1 ? 'portrait' : 'landscape';
+
 export function FilmFrame({ enabled, aspectRatio, filmStock = '', children }: {
   enabled: boolean;
   aspectRatio: number;
@@ -157,7 +160,7 @@ export function FilmFrame({ enabled, aspectRatio, filmStock = '', children }: {
   children: ReactNode;
 }) {
   if (!enabled) return <>{children}</>;
-  const orientation = aspectRatio > 1 ? 'landscape' : 'portrait';
+  const orientation = filmFrameOrientation(aspectRatio);
   const stock = getFilmFrameStock(filmStock);
   return (
     <div className={`film-negative film-negative--${orientation}${stock ? ` film-negative--${stock}` : ''}`}

@@ -177,7 +177,12 @@ try {
   await context.route('https://p5-data.invalid/**', route => route.fulfill({ json: [] }));
   await context.route('**/rest/v1/photos?**', route => route.fulfill({ json: photos }));
   await context.route('https://p5-api.invalid/**', route => {
-    if (route.request().url().endsWith('/likes')) deltas.push(route.request().postDataJSON().delta);
+    if (route.request().url().endsWith('/likes')) {
+      deltas.push(route.request().postDataJSON().delta);
+      return route.fulfill({ json: { success: true, data: {
+        id: photos[0].id, likes: deltas.reduce((count, delta) => count + delta, photos[0].likes),
+      } } });
+    }
     return route.fulfill({ json: {} });
   });
   await context.route('https://p5-images.invalid/**', route => route.fulfill({ contentType: 'image/svg+xml', body:

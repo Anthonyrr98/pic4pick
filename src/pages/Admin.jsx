@@ -32,7 +32,7 @@ import { collectFilmStockOptions } from '../utils/filmStockOptions';
 import { loadMapLibre } from '../utils/maplibreLoader';
 import { getDefaultMaplibreStyle, getMapStylePresetFromEnv } from '../utils/gaodeMapStyle';
 import { addLocationMarker } from '../utils/locationMarker';
-import { PHOTO_CATEGORIES, normalizePhotoCategory } from '../utils/photoCategories';
+import { PHOTO_CATEGORIES, getPhotoClassification } from '../utils/photoCategories';
 import { ADMIN_PAGE_SIZE, matchesAdminSearch, currentPageSelection } from '../../packages/shared/adminWorkflow';
 
 const tabs = PHOTO_CATEGORIES;
@@ -114,16 +114,6 @@ const getFriendlyAdminErrorMessage = (error, fallback) => {
     return '登录状态已过期，请刷新页面后重新登录。';
   }
   return message || fallback;
-};
-
-const extractFilmStockFromTags = (tags = '') => {
-  if (!tags) return '';
-  const parts = String(tags)
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean);
-  const matched = parts.find((item) => item.toLowerCase().startsWith(FILM_STOCK_TAG_PREFIX));
-  return matched ? matched.slice(FILM_STOCK_TAG_PREFIX.length).trim() : '';
 };
 
 const mergeTagsWithFilmStock = (tags = '', category = '', filmStock = '') => {
@@ -308,6 +298,7 @@ export function AdminPage() {
   // 照片管理 hook（先调用，获取 setter 函数）
   // 注意：refreshSupabaseData 稍后定义，使用 useRef 传递
   const refreshSupabaseDataRef = useRef(null);
+  const listRequestRef = useRef(0);
   
   const {
     adminUploads,
@@ -322,11 +313,7 @@ export function AdminPage() {
     handleResubmit,
   } = usePhotoManagement(
     supabase, 
-    async () => {
-      if (refreshSupabaseDataRef.current) {
-        await refreshSupabaseDataRef.current();
-      }
-    }, 
+    () => refreshSupabaseDataRef.current?.(),
     setSubmitMessage
   );
 
@@ -940,17 +927,17 @@ export function AdminPage() {
   };
 
   const refreshSupabaseData = useCallback(async () => {
-    if (!supabase) return;
+    if (!supabase) return true;
     if (!isAdminAuthed) {
       setIsSupabaseLoading(false);
-      return;
+      return false;
     }
+    const request = ++listRequestRef.current;
     setIsSupabaseLoading(true);
     setSupabaseError('');
     try {
-      const data = await fetchAdminPhotos();
-
-      const rows = data || [];
+      const rows = await fetchAdminPhotos();
+      if (request !== listRequestRef.current) return true;
       const pendingMapped = rows
         .filter((row) => row.status === 'pending')
         .map(mapSupabaseRowToPhoto);
@@ -965,14 +952,17 @@ export function AdminPage() {
       setApprovedPhotos(approvedMapped);
       setRejectedPhotos(rejectedMapped);
       clearLocalPhotoCaches();
+      return true;
     } catch (error) {
+      if (request !== listRequestRef.current) return true;
       handleError(error, {
         context: 'refreshSupabaseData',
         type: ErrorType.NETWORK,
       });
       setSupabaseError(error.message || '无法从 Supabase 加载数据');
+      return false;
     } finally {
-      setIsSupabaseLoading(false);
+      if (request === listRequestRef.current) setIsSupabaseLoading(false);
     }
   }, [supabase, isAdminAuthed, setAdminUploads, setApprovedPhotos, setRejectedPhotos]);
 
@@ -1489,7 +1479,7 @@ export function AdminPage() {
       iso: uploadForm.iso || '',
       camera: uploadForm.camera || '',
       lens: uploadForm.lens || '',
-      filmStock: uploadForm.filmStock || '',
+      filmStock: uploadForm.category === 'film' ? uploadForm.filmStock.trim() : '',
       createdAt: new Date().toISOString(),
       status: 'pending',
     };
@@ -1539,7 +1529,6 @@ export function AdminPage() {
         console.log('payload 中的镜头信息:', payload.lens);
         
         await photoSubmissionRef.current.commit(uploadAttempt, payload);
-        await refreshSupabaseData();
       } catch (error) {
         const appError = handleError(error, {
           context: 'handleSubmit.supabase',
@@ -1553,11 +1542,14 @@ export function AdminPage() {
         throw appError;
       }
     }
+      const refreshed = !supabase || await refreshSupabaseData();
       if (!supabase) photoSubmissionRef.current.complete(uploadAttempt);
       setUploadProgress(100);
       setUploadStatus('提交完成');
       setUploadOutcome('success');
-      const successMessage = { type: 'success', text: '提交成功！作品已添加到待审核列表' };
+      const successMessage = refreshed
+        ? { type: 'success', text: '提交成功！作品已添加到待审核列表' }
+        : { type: 'info', text: '作品已提交，但列表刷新失败，请刷新页面。' };
       setSubmitMessage(successMessage);
       setActiveTab('pending'); // 切换到待审核标签
       
@@ -1636,7 +1628,6 @@ export function AdminPage() {
     const didReject = await handleReject(id);
     if (!didReject) return;
     clearSelectedPhotoIds([id]);
-    setSubmitMessage({ type: 'success', text: '作品已拒绝' });
   };
 
   const togglePhotoSelection = (id) => {
@@ -1693,13 +1684,13 @@ export function AdminPage() {
         let didComplete = false;
 
         if (action === 'approve') {
-          didComplete = await handleApprove(id);
+          didComplete = await handleApprove(id, { batch: true });
         } else if (action === 'reject') {
-          didComplete = await handleReject(id);
+          didComplete = await handleReject(id, { batch: true });
         } else if (action === 'resubmit') {
-          didComplete = await handleResubmit(id);
+          didComplete = await handleResubmit(id, { batch: true });
         } else if (action === 'delete') {
-          didComplete = await handleDelete(id, activeTab);
+          didComplete = await handleDelete(id, activeTab, { batch: true });
         }
 
         if (didComplete) {
@@ -1711,6 +1702,7 @@ export function AdminPage() {
       clearSelectedPhotoIds(completedIds);
       const failedCount = ids.length - completedIds.length;
       const completedCount = completedIds.length;
+      const refreshed = !supabase || await refreshSupabaseData();
 
       if (failedCount > 0) {
         setSubmitMessage({
@@ -1722,24 +1714,20 @@ export function AdminPage() {
         return;
       }
 
-      if (action === 'approve') {
-        setSubmitMessage({ type: 'success', text: `已通过 ${completedCount} 个作品` });
-      } else if (action === 'reject') {
-        setSubmitMessage({ type: 'success', text: `已拒绝 ${completedCount} 个作品` });
-      } else if (action === 'resubmit') {
-        setActiveTab('pending');
-        setSubmitMessage({ type: 'success', text: `已重新提交 ${completedCount} 个作品` });
-      } else {
-        setSubmitMessage({
-          type: pendingCleanupCount ? 'info' : 'success',
-          text: pendingCleanupCount
-            ? `已删除 ${completedCount} 个作品，${pendingCleanupCount} 个作品的云端图片清理暂未完成。${supabase ? '后台会自动重试。' : '请检查云端存储。'}`
-            : `已删除 ${completedCount} 个作品，图片清理完成。`,
-        });
+      if (action === 'resubmit') setActiveTab('pending');
+      const label = { approve: '通过', reject: '拒绝', resubmit: '重新提交', delete: '删除' }[action];
+      let text = `已${label} ${completedCount} 个作品`;
+      if (action === 'delete') {
+        text += pendingCleanupCount
+          ? `，${pendingCleanupCount} 个作品的云端图片清理暂未完成。${supabase ? '后台会自动重试。' : '请检查云端存储。'}`
+          : '，图片清理完成。';
       }
+      if (!refreshed) text += ' 列表刷新失败，请刷新页面。';
+      const message = { type: pendingCleanupCount || !refreshed ? 'info' : 'success', text };
+      setSubmitMessage(message);
 
-      if (!pendingCleanupCount) setTimeout(() => {
-        setSubmitMessage({ type: '', text: '' });
+      if (message.type === 'success') setTimeout(() => {
+        setSubmitMessage(current => current === message ? { type: '', text: '' } : current);
       }, 3000);
     } catch (error) {
       handleError(error, {
@@ -1882,7 +1870,7 @@ export function AdminPage() {
       title: photo.title || '',
       location: photo.location || '',
       country: photo.country || '',
-      category: normalizePhotoCategory(photo.category),
+      ...getPhotoClassification(photo),
       tags: photo.tags || '',
       latitude: photo.latitude ?? null,
       longitude: photo.longitude ?? null,
@@ -1893,7 +1881,6 @@ export function AdminPage() {
       iso: photo.iso || '',
       camera: photo.camera || '',
       lens: photo.lens || '',
-      filmStock: photo.filmStock || extractFilmStockFromTags(photo.tags || ''),
       shotDate: photo.shotDate || '',
       rating: typeof photo.rating === 'number' ? photo.rating : (photo.rating ? Number(photo.rating) : 7),
       hidden: !!photo.hidden,
@@ -1920,7 +1907,9 @@ export function AdminPage() {
 
     const session = editSessionRef.current;
     const isCurrentEdit = () => editSessionRef.current === session;
-    if (editForm.category === 'film') rememberFilmStock(editForm.filmStock);
+    const filmStock = editForm.category === 'film' ? editForm.filmStock.trim() : '';
+    const tags = mergeTagsWithFilmStock(editForm.tags, editForm.category, filmStock);
+    if (filmStock) rememberFilmStock(filmStock);
     editSaveInProgressRef.current = true;
     setIsSavingEdit(true);
     try {
@@ -1940,21 +1929,26 @@ export function AdminPage() {
             iso: editForm.iso.trim(),
             camera: editForm.camera.trim(),
             lens: editForm.lens.trim(),
-            film_stock: editForm.category === 'film' ? (editForm.filmStock || '').trim() || null : null,
-            tags: mergeTagsWithFilmStock(
-              editForm.tags || '',
-              editForm.category,
-              editForm.filmStock || ''
-            ),
+            film_stock: filmStock || null,
+            tags,
             rating: typeof editForm.rating === 'number' ? editForm.rating : Number(editForm.rating) || 7,
             shot_date: editForm.shotDate || null,
             hidden: !!editForm.hidden,
           };
 
-          await updateAdminPhoto(editingPhotoId, updatePayload);
-          await refreshSupabaseData();
+          const [updated] = await updateAdminPhoto(editingPhotoId, updatePayload);
+          const refreshed = await refreshSupabaseData();
           if (!isCurrentEdit()) return;
           setEditingPhotoId(null);
+          if (!refreshed) {
+            const saved = mapSupabaseRowToPhoto(updated);
+            const replace = rows => rows.map(photo => photo.id === saved.id ? saved : photo);
+            setAdminUploads(replace);
+            setApprovedPhotos(replace);
+            setRejectedPhotos(replace);
+            setSubmitMessage({ type: 'info', text: '修改已保存，但列表刷新失败，请刷新页面。' });
+            return;
+          }
           setSubmitMessage({ type: 'success', text: '编辑成功！' });
           setTimeout(() => {
             if (isCurrentEdit()) setSubmitMessage((message) => (
@@ -1988,24 +1982,26 @@ export function AdminPage() {
           iso: editForm.iso.trim(),
           camera: editForm.camera.trim(),
           lens: editForm.lens.trim(),
-          filmStock: editForm.category === 'film' ? (editForm.filmStock || '').trim() : '',
-          tags: mergeTagsWithFilmStock(
-            editForm.tags || '',
-            editForm.category,
-            editForm.filmStock || ''
-          ),
+          filmStock,
+          ...(Object.hasOwn(photo, 'film_stock') ? { film_stock: filmStock || null } : {}),
+          tags,
           rating: typeof editForm.rating === 'number' ? editForm.rating : Number(editForm.rating) || 7,
           shotDate: editForm.shotDate || null,
           hidden: !!editForm.hidden,
         });
 
-        const pending = Storage.get(STORAGE_KEY, []);
-        const pendingIndex = pending.findIndex((p) => p.id === editingPhotoId);
-
-        if (pendingIndex !== -1) {
-          pending[pendingIndex] = buildEditedLocalPhoto(pending[pendingIndex]);
-          Storage.set(STORAGE_KEY, pending);
-          setAdminUploads([...pending]);
+        const sources = [
+          [STORAGE_KEY, () => Storage.get(STORAGE_KEY, []), setAdminUploads],
+          [APPROVED_STORAGE_KEY, loadApprovedPhotos, setApprovedPhotos],
+          [REJECTED_STORAGE_KEY, loadRejectedPhotos, setRejectedPhotos],
+        ];
+        for (const [key, load, setPhotos] of sources) {
+          const photos = load();
+          const index = photos.findIndex(photo => photo.id === editingPhotoId);
+          if (index === -1) continue;
+          photos[index] = buildEditedLocalPhoto(photos[index]);
+          if (!Storage.set(key, photos)) throw new Error('无法保存本地编辑结果');
+          setPhotos(photos);
           setEditingPhotoId(null);
           setSubmitMessage({ type: 'success', text: '编辑成功！' });
           setTimeout(() => {
@@ -2015,44 +2011,7 @@ export function AdminPage() {
           }, 2000);
           return;
         }
-
-        // 检查是否在已审核列表中
-        const approved = loadApprovedPhotos();
-        const approvedIndex = approved.findIndex((p) => p.id === editingPhotoId);
-
-        if (approvedIndex !== -1) {
-          approved[approvedIndex] = buildEditedLocalPhoto(approved[approvedIndex]);
-
-          Storage.set(APPROVED_STORAGE_KEY, approved);
-          setApprovedPhotos([...approved]);
-          setEditingPhotoId(null);
-          setSubmitMessage({ type: 'success', text: '编辑成功！' });
-          setTimeout(() => {
-            if (isCurrentEdit()) setSubmitMessage((message) => (
-              message.type === 'success' && message.text === '编辑成功！' ? { type: '', text: '' } : message
-            ));
-          }, 2000);
-          return;
-        }
-
-        // 检查是否在已拒绝列表中
-        const rejected = loadRejectedPhotos();
-        const rejectedIndex = rejected.findIndex((p) => p.id === editingPhotoId);
-
-        if (rejectedIndex !== -1) {
-          rejected[rejectedIndex] = buildEditedLocalPhoto(rejected[rejectedIndex]);
-
-          Storage.set(REJECTED_STORAGE_KEY, rejected);
-          setRejectedPhotos([...rejected]);
-          setEditingPhotoId(null);
-          setSubmitMessage({ type: 'success', text: '编辑成功！' });
-          setTimeout(() => {
-            if (isCurrentEdit()) setSubmitMessage((message) => (
-              message.type === 'success' && message.text === '编辑成功！' ? { type: '', text: '' } : message
-            ));
-          }, 2000);
-          return;
-        }
+        setSubmitMessage({ type: 'error', text: '保存失败：作品不存在或已删除，请刷新列表' });
       } catch (error) {
         handleError(error, {
           context: 'handleSaveEdit',

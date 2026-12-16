@@ -5,6 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createSpatialOssClient, spatialDepthKey, uploadSpatialDepth } from '../../server/spatialDepthStorage.js';
+import { readSpatialRows } from './worker-storage.mjs';
 
 const db=createClient(process.env.SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
 const oss=createSpatialOssClient();
@@ -14,8 +15,7 @@ const removing=process.argv.includes('--remove-source');
 const directory=new URL('../../.artifacts/spatial-oss-transfer/',import.meta.url);
 await mkdir(directory,{recursive:true});
 const hash=(bytes)=>createHash('sha256').update(bytes).digest('hex');
-const {data:rows,error}=await db.from('photo_spatial').select('*').eq('status','ready');
-if(error) throw new Error(error.message);
+const rows=await readSpatialRows(db,{readyOnly:true});
 const manifest=[];
 let total=0, changed=0, removed=0;
 if(switching || removing) {
@@ -61,11 +61,11 @@ for(const row of rows) {
 }
 // No source deletions until the whole batch has passed live verification.
 if(removing) {
-  const {data:current,error:currentError}=await db.from('photo_spatial').select('photo_id,generation,depth_path,storage_backend').eq('status','ready');
-  if(currentError) throw new Error(currentError.message);
+  const current=new Map((await readSpatialRows(db,{readyOnly:true})).map(row=>[row.photo_id,row]));
   for(const item of manifest) {
-    const row=current.find(r=>r.photo_id===item.photoId && r.generation===item.generation && r.storage_backend==='oss');
-    if(!row) continue;
+    const row=current.get(item.photoId);
+    if(!row || row.generation!==item.generation || row.storage_backend!=='oss'
+      || spatialDepthKey(row.photo_id,row.generation,row.depth_path)!==item.key) continue;
     const result=await bucket.remove([row.depth_path]);
     if(result.error) throw new Error('Source duplicate removal failed');
     removed++;
