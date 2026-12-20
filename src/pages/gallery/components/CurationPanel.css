@@ -119,6 +119,17 @@
     transition: none;
   }
   #explore-view .curation-panel .curation-panel-body { flex: 1 1 0; }
+  /* Reveal more rows without resizing the list on every pointer move.
+     Preserve its scroll range when the last row is already visible. */
+  #explore-view .curation-panel[data-animating] .curation-panel-body {
+    --extra-height: calc(var(--curation-sheet-max) - var(--curation-sheet-height));
+    min-height: calc(100% + var(--extra-height));
+  }
+  #explore-view .curation-panel[data-animating] .curation-panel-scroll::after {
+    content: '';
+    display: block;
+    height: var(--extra-height);
+  }
   #explore-view .curation-panel.showing-photos { padding-bottom: 12px; }
   #explore-view .curation-gallery-header { flex-basis: 48px; margin-bottom: 8px; }
   #explore-view .curation-gallery-peek { display: none; }
@@ -140,7 +151,14 @@
     height: 24px;
     margin: 0;
     touch-action: none;
+    cursor: grab;
   }
+  #explore-view .curation-panel-toggle::before {
+    content: '';
+    position: absolute;
+    inset: -4px 0 -16px;
+  }
+  #explore-view .curation-panel[data-dragging] .curation-panel-toggle { cursor: grabbing; }
   #explore-view .curation-panel-toggle-icon,
   #explore-view .curation-panel-toggle-icon.collapsed {
     width: 34px;

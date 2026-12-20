@@ -23,9 +23,6 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             server/package-lock.json
-            miniapp/package-lock.json
       - run: npm ci
       - run: npm --prefix server ci
-      - run: npm --prefix miniapp ci
       - run: npm run check
-      - run: npm --prefix miniapp run build:weapp

@@ -27,7 +27,6 @@
   --ui-radius: 18px;
   --display-font: 'Playfair Display', 'Noto Sans SC Variable', serif;
   --body-font: 'Noto Sans SC Variable', 'Segoe UI', sans-serif;
-  --theme-duration: 340ms;
   --warning: #976418;
   --danger: #b74139;
   --success: #42684a;
@@ -59,7 +58,6 @@
   --shadow-card: 0 8px 24px rgb(83 52 28 / 0.16);
   --card-radius: 6px;
   --ui-radius: 10px;
-  --theme-duration: 560ms;
   --warning: #976418;
   --danger: #af4034;
   --success: #566e43;
@@ -404,5 +402,6 @@ html { background: var(--bg); scrollbar-color: var(--muted) var(--bg); }
   .app-shell:not(.explore-mode) .app-header .brand :is(.brand-logo-img, .logo-mark) { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  body, .app-shell { transition: background-color var(--theme-duration) ease, color var(--theme-duration) ease; }
+  /* Animating inherited text color would restyle every card on every frame. */
+  body, .app-shell { transition: background-color var(--theme-duration, 260ms) ease; }
 }

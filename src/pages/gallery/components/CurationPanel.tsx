@@ -56,16 +56,26 @@ export const CurationPanel: React.FC<CurationPanelProps> = ({
   const [sheetViewport, setSheetViewport] = useState(getSheetViewport);
   const [isSheetExpanded, setIsSheetExpanded] = useState(false);
   const pendingCityRef = useRef<{ group: CurationGroup; city: CityEntry; deadline: number } | null>(null);
-  const gestureRef = useRef<{ y: number; moved: boolean } | null>(null);
-  const suppressHandleClickRef = useRef(false);
-  const sheetHeight = isPanelCollapsed ? 78 : isSheetExpanded
-    ? Math.max(180, Math.min(sheetViewport.height * 0.78, sheetViewport.height - 104))
-    : Math.min(380, sheetViewport.height * 0.46);
+  const stops = {
+    peek: 78,
+    compact: Math.min(380, sheetViewport.height * 0.46),
+    expanded: Math.max(180, Math.min(sheetViewport.height * 0.78, sheetViewport.height - 104)),
+  };
+  const sheetState = isPanelCollapsed ? 'peek' : isSheetExpanded ? 'expanded' : 'compact';
+  const sheetHeight = stops[sheetState];
   const selectedCity = groups.flatMap(group => group.items).find(city => city.id === activeCitySelection?.cityId);
   const galleryCity = groups.flatMap(group => group.items).find(city => city.id === galleryCityId);
   useCurationCardMotion(panelRef, isActive && !isPanelCollapsed && !galleryCityId);
-  useCurationPanelMotion(panelRef, bodyRef, { active: isActive, mobile: sheetViewport.mobile,
-    collapsed: isPanelCollapsed, height: sheetHeight, keyboard: sheetViewport.keyboard, viewKey: galleryCityId });
+  const preview = useCurationPanelMotion(panelRef, bodyRef, { active: isActive, mobile: sheetViewport.mobile,
+    collapsed: isPanelCollapsed, height: sheetHeight, keyboard: sheetViewport.keyboard, viewKey: galleryCityId,
+    stops, onSnap: (next: keyof typeof stops) => {
+      searchInputRef.current?.blur();
+      setIsSheetExpanded(next === 'expanded');
+      if ((next === 'peek') !== isPanelCollapsed) onTogglePanelCollapse();
+    },
+  });
+  // Keep the contents in the clipping area while dragging to or from peek.
+  const showBody = !isPanelCollapsed || preview;
 
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -135,7 +145,6 @@ export const CurationPanel: React.FC<CurationPanelProps> = ({
   };
 
   const togglePanel = () => {
-    if (suppressHandleClickRef.current) { suppressHandleClickRef.current = false; return; }
     setIsSheetExpanded(false);
     searchInputRef.current?.blur();
     onTogglePanelCollapse();
@@ -168,13 +177,14 @@ export const CurationPanel: React.FC<CurationPanelProps> = ({
   return (
     <aside
       ref={panelRef}
-      className={`curation-panel ${galleryCity ? 'showing-photos' : ''} ${isPanelCollapsed ? 'collapsed' : ''} ${
+      className={`curation-panel ${galleryCity ? 'showing-photos' : ''} ${showBody ? '' : 'collapsed'} ${
         isLoading ? 'loading' : groups.length === 0 ? 'empty' : ''
       }`}
       aria-label="探索地点"
       data-mobile={sheetViewport.mobile}
-      data-sheet-state={isPanelCollapsed ? 'peek' : isSheetExpanded ? 'expanded' : 'compact'}
-      style={{ '--curation-sheet-height': `${sheetHeight}px`, '--curation-keyboard-inset': `${sheetViewport.keyboard}px` } as React.CSSProperties}
+      data-sheet-state={sheetState}
+      style={{ '--curation-sheet-height': `${sheetHeight}px`, '--curation-sheet-max': `${stops.expanded}px`,
+        '--curation-keyboard-inset': `${sheetViewport.keyboard}px` } as React.CSSProperties}
     >
       <div ref={bodyRef} className="curation-panel-body">
       <div className="curation-panel-heading">
@@ -184,33 +194,6 @@ export const CurationPanel: React.FC<CurationPanelProps> = ({
         aria-label={isPanelCollapsed ? '展开面板' : '收起面板'}
         aria-expanded={!isPanelCollapsed}
         type="button"
-        onKeyDown={event => {
-          if (event.key === 'Enter' || event.key === ' ') suppressHandleClickRef.current = false;
-        }}
-        onPointerDown={event => {
-          if (!sheetViewport.mobile) return;
-          suppressHandleClickRef.current = false;
-          gestureRef.current = { y: event.clientY, moved: false };
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerMove={event => {
-          if (gestureRef.current && Math.abs(event.clientY - gestureRef.current.y) > 10) gestureRef.current.moved = true;
-        }}
-        onPointerCancel={() => { gestureRef.current = null; }}
-        onPointerUp={event => {
-          const gesture = gestureRef.current;
-          gestureRef.current = null;
-          if (!gesture?.moved) return;
-          suppressHandleClickRef.current = true;
-          const delta = event.clientY - gesture.y;
-          if (Math.abs(delta) < 35) return;
-          searchInputRef.current?.blur();
-          if (delta < 0) {
-            if (isPanelCollapsed) { setIsSheetExpanded(false); onTogglePanelCollapse(); }
-            else setIsSheetExpanded(true);
-          } else if (isSheetExpanded) setIsSheetExpanded(false);
-          else if (!isPanelCollapsed) onTogglePanelCollapse();
-        }}
       >
         <span className={`curation-panel-toggle-icon ${isPanelCollapsed ? 'collapsed' : ''}`}></span>
       </button>
@@ -227,8 +210,8 @@ export const CurationPanel: React.FC<CurationPanelProps> = ({
           setIsSheetExpanded(prev => isPanelCollapsed ? true : !prev);
         }}>{isSheetExpanded && !isPanelCollapsed ? '收起' : '展开'}</button>
       </div>
-      {galleryCity && !isPanelCollapsed && (
-        <div className="curation-gallery-header">
+      {galleryCity && showBody && (
+        <div className="curation-gallery-header" inert={isPanelCollapsed}>
           <button ref={galleryBackRef} className="curation-gallery-back" type="button"
             aria-label="返回地点列表" onClick={() => setGalleryCityId(null)}>
             <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -239,9 +222,9 @@ export const CurationPanel: React.FC<CurationPanelProps> = ({
           <span>{galleryCity.photos.length} 张</span>
         </div>
       )}
-      {galleryCity && isPanelCollapsed && <div className="curation-gallery-peek">{galleryCity.label} · {galleryCity.photos.length} 张</div>}
-      {!galleryCity && !isPanelCollapsed && (
-        <form className="discover-search" role="search" aria-label="发现地点搜索"
+      {galleryCity && !showBody && <div className="curation-gallery-peek">{galleryCity.label} · {galleryCity.photos.length} 张</div>}
+      {!galleryCity && showBody && (
+        <form className="discover-search" role="search" aria-label="发现地点搜索" inert={isPanelCollapsed}
           onSubmit={event => {
             event.preventDefault();
             if (isLoading) return;
@@ -273,8 +256,8 @@ export const CurationPanel: React.FC<CurationPanelProps> = ({
           {searchQuery && <button type="button" aria-label="清除地点搜索" onClick={clearSearch}>×</button>}
         </form>
       )}
-      <div ref={scrollRef} className="curation-panel-scroll">
-      {galleryCity && !isPanelCollapsed && (
+      <div ref={scrollRef} className="curation-panel-scroll" inert={isPanelCollapsed && sheetViewport.mobile}>
+      {galleryCity && showBody && (
         <div className="curation-photo-grid" role="group" aria-labelledby="curation-gallery-title">
           {galleryCity.photos.map((photo, index) => (
             <button key={photo.id} className="curation-photo-thumb" type="button"
@@ -297,7 +280,7 @@ export const CurationPanel: React.FC<CurationPanelProps> = ({
           ))}
         </div>
       )}
-      {!isPanelCollapsed && isLoading && (
+      {showBody && isLoading && (
         <div className="curation-panel-status" role="status" aria-live="polite">
           <div className="curation-panel-status-copy">
             <span>正在整理地点</span>
@@ -310,7 +293,7 @@ export const CurationPanel: React.FC<CurationPanelProps> = ({
           </div>
         </div>
       )}
-      {!isPanelCollapsed && !isLoading && groups.length === 0 && (
+      {showBody && !isLoading && groups.length === 0 && (
         <div className="curation-panel-status empty" role="status">
           <div className="curation-panel-status-copy">
             <span>暂无可探索地点</span>
@@ -318,7 +301,7 @@ export const CurationPanel: React.FC<CurationPanelProps> = ({
           </div>
         </div>
       )}
-      {!galleryCity && !isPanelCollapsed && !isLoading && isSearching && (
+      {!galleryCity && showBody && !isLoading && isSearching && (
         <div className="discover-search-results">
           <p className="discover-search-status" role="status">
             {searchResults.length ? `找到 ${searchResults.length} 个地点` : '未找到相关地点'}
@@ -340,7 +323,7 @@ export const CurationPanel: React.FC<CurationPanelProps> = ({
           </ul>
         </div>
       )}
-      {!galleryCity && !isLoading && (!isSearching || isPanelCollapsed) && groups.map((group) => (
+      {!galleryCity && !isLoading && (!isSearching || !showBody) && groups.map((group) => (
         <div key={group.id} className="curation-category">
           <button
             className="curation-category-header"
@@ -358,7 +341,7 @@ export const CurationPanel: React.FC<CurationPanelProps> = ({
               }`}
             /></span>
           </button>
-          {!isPanelCollapsed && expandedCategories[group.id] && (
+          {showBody && expandedCategories[group.id] && (
             <div className="curation-category-content">
               {group.items.map((item) => {
                 const isActiveCity =

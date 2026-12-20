@@ -44,7 +44,6 @@ management.
 | --- | --- |
 | Web | React 19, Vite 7, JavaScript / TypeScript, React Router, GSAP |
 | iOS | SwiftUI, UIKit, Metal, Core Motion |
-| WeChat Mini Program | Taro 4.3, React 18, TypeScript |
 | Maps | Mapbox GL JS, MapLibre GL JS, AMap Web API, and WeChat native maps |
 | Image metadata | exifr |
 | Database | Supabase Postgres, PostgREST, RLS |
@@ -84,7 +83,6 @@ and Aliyun OSS credentials.
 ├─ .github/workflows/       # Pages / OSS deployment and Supabase keepalive
 ├─ docs/                    # Project guides and README artwork
 ├─ ios/                     # Native SwiftUI client
-├─ miniapp/                 # WeChat Mini Program client
 ├─ packages/shared/         # Shared photo and map logic
 ├─ public/                  # Static assets, icons, and social preview images
 ├─ scripts/                 # Regression checks, OSS publisher, and GPU worker
@@ -327,16 +325,6 @@ each iPhone that will install the IPA. The iOS guide covers WSL and xtool device
 builds as well as the macOS archive workflow for App Store Connect.
 [iOS build and installation guide](./ios/README.md)
 
-## WeChat Mini Program — In Development
-
-The Mini Program shares photo and map logic from `packages/shared/`. Its
-simulator checks cover gallery browsing, photo details, discovery on the native
-map, and spatial scenes. Device testing, authenticated admin workflows, uploads,
-and production domain setup are pending. [Mini Program guide](./miniapp/README.md)
-
-The API provides WeChat-compatible `POST /api/photos/:id/likes` and
-`POST /api/admin/photos/:id/update` routes alongside the web client's PATCH routes.
-
 ## Available Commands
 
 ### Frontend
@@ -380,8 +368,8 @@ they use `http://127.0.0.1:5173` by default (`UI_BASE_URL` can override it).
 The basic UI suite needs visible gallery photos. Spatial UI fixtures check
 precomputed results; they do not validate GPU inference.
 
-`npm run check` is the repository-wide check. Install dependencies in the root,
-`server/`, and `miniapp/` before running it.
+`npm run check` is the repository-wide check. Install dependencies in the root
+and `server/` before running it.
 
 Run browser and dependency checks as needed.
 
@@ -454,7 +442,6 @@ The optional like-email feature also requires backend SMTP credentials; see
 | Guide | Contents |
 | --- | --- |
 | [iPhone app](./ios/README.md) | Native gallery, build, installation, and release |
-| [WeChat Mini Program](./miniapp/README.md) | Local development, simulator, and platform configuration |
 | [Global themes](./docs/global-themes.md) | Paper Gallery, Warm Analog, persistence, and animation |
 | [Spatial scenes](./docs/spatial-scenes.md) | GPU jobs, private depth storage, signed URLs, and model runtime |
 | [Aliyun frontend deployment](./docs/aliyun-frontend-deployment.md) | OSS + CDN setup, publishing, and rollback |

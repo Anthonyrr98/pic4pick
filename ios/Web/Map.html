@@ -15,12 +15,9 @@ html,body,#map{margin:0;width:100%;height:100%;overflow:hidden;background:#e4eae
 .photo-detail-map .photo-marker img{width:30px;height:30px}
 .discovery-map .maplibregl-ctrl-top-right{display:none}
 .discovery-map :is(.amap-logo,.amap-copyright,.maplibregl-ctrl-bottom-left,.maplibregl-ctrl-bottom-right){top:var(--attribution-top,0px)!important;bottom:auto!important;translate:0 calc(0px - var(--panel-map-offset,0px))}
-.mapbox-discovery :is(.mapboxgl-ctrl-bottom-left,.mapboxgl-ctrl-bottom-right){bottom:calc(var(--mapbox-panel-clearance,var(--panel-padding,0px)) + 6px);translate:0 calc(0px - var(--panel-map-offset,0px))}
-.mapbox-discovery :is(.mapboxgl-ctrl-bottom-left,.mapboxgl-ctrl-bottom-right) .mapboxgl-ctrl{margin-bottom:0}
-.mapbox-discovery .mapboxgl-ctrl-attrib.mapboxgl-compact{padding-right:54px}
-.mapbox-discovery .mapboxgl-ctrl-attrib.mapboxgl-compact-show{padding-right:60px}
-.mapbox-discovery .mapboxgl-ctrl-attrib.mapboxgl-compact::after{content:none}
-.mapbox-discovery .mapboxgl-ctrl-attrib-button{width:54px;background-image:none;color:#4b5357;font:11px system-ui}
-.mapbox-discovery .mapboxgl-ctrl-attrib-button::after{content:attr(aria-label)}
+/* Keep the compact info icon beside the logo as the discovery panel moves. */
+.mapbox-discovery .mapboxgl-ctrl-bottom-left{display:flex;align-items:center;max-width:100%;bottom:calc(var(--mapbox-panel-clearance,var(--panel-padding,0px)) + 6px);translate:0 calc(0px - var(--panel-map-offset,0px))}
+.mapbox-discovery .mapboxgl-ctrl-bottom-left .mapboxgl-ctrl{margin-bottom:0}
+.mapbox-discovery .mapboxgl-ctrl-bottom-left .mapboxgl-ctrl-attrib{order:1;min-width:0;margin:0 8px 0 6px;overflow-wrap:anywhere}
 .maplibregl-ctrl-attrib{font-size:10px!important}
 </style></head><body><div id="map"></div><script>__MAP_JS__</script></body></html>

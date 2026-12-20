@@ -6,6 +6,9 @@ struct ExploreView: View {
     var preloading = false
     @EnvironmentObject private var store: GalleryStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .subheadline) private var searchHeight: CGFloat = 36
+    private var rowHeight: Double { max(ExplorePanelLayout.searchRowHeight, Double(searchHeight) + 8) }
     @State private var query = ""
     @State private var detent = ExplorePanelDetent.collapsed
     @State private var panelMotion = ExplorePanelMotion()
@@ -14,9 +17,9 @@ struct ExploreView: View {
     @State private var mapFailed = false
     @State private var mapReady = false
     @State private var mapRetry = 0
-    @State private var selectedCollection: DiscoveryCollection?
+    @Binding var selectedCollection: DiscoveryCollection?
 
-    private var hasQuery: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var hasQuery: Bool { !SearchQuery(query).isEmpty }
     private var isActive: Bool { selectedTab.wrappedValue == AppSection.explore.rawValue }
     private var usesMapbox: Bool { store.mapConfig["VITE_MAPBOX_PUBLIC_TOKEN"]?.string.isEmpty == false }
     private let panelShape = UnevenRoundedRectangle(topLeadingRadius: ExplorePanelLayout.cornerRadius,
@@ -27,14 +30,14 @@ struct ExploreView: View {
            CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil) {
             return .custom("Pic4PickDiscoverySerif-Semibold", size: 20, relativeTo: .title3)
         }
-        return .system(size: 20, weight: .semibold, design: .serif)
+        return .system(.title3, design: .serif, weight: .semibold)
     }()
 
     var body: some View {
         GeometryReader { geometry in
             let layout = ExplorePanelLayout(availableHeight: Double(geometry.size.height),
                 topInset: Double(geometry.safeAreaInsets.top), bottomInset: Double(geometry.safeAreaInsets.bottom),
-                mapControlHeight: usesMapbox ? 34 : 24)
+                mapControlHeight: usesMapbox ? 34 : 24, searchRow: rowHeight)
             let index = preloading ? nil : store.discoveryIndex
             let featured = hasQuery ? [] : (index?.featured ?? [])
             let cardWidth = CGFloat(ExplorePanelLayout.cardWidth(for: Double(geometry.size.width)))
@@ -78,16 +81,28 @@ struct ExploreView: View {
                 Group {
                     switch collection {
                     case .province(let province):
-                        provinceCities(province)
+                        if let current = store.catalog.provinces.first(where: { $0.id == province.id }),
+                           !current.cities.isEmpty {
+                            provinceCities(current)
+                        } else {
+                            ContentUnavailableView {
+                                Label("此处暂无公开作品", systemImage: "photo")
+                            } actions: {
+                                Button("返回") { selectedCollection = nil }
+                            }
+                        }
                     case .place(let place):
                         CollectionPhotosView(title: place.title, subtitle: place.subtitle, photoIDs: place.photoIDs,
                             allowsSwipeBack: true)
-                    case .nearby(let photoIDs):
-                        CollectionPhotosView(title: "附近作品", subtitle: "地图选区", photoIDs: photoIDs, allowsSwipeBack: true)
+                    case .nearby(let selection):
+                        let scope = selection.locationCount == 80 ? "地图选区 · 最近 80 个地点（已达上限）" : "地图选区 · \(selection.locationCount) 个地点"
+                        CollectionPhotosView(title: "附近作品", subtitle: scope, photoIDs: selection.photoIDs,
+                            allowsSwipeBack: true)
                     }
                 }
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("完成") { selectedCollection = nil } } }
             }
+            .modifier(GalleryNoticePresenter(active: selectedCollection != nil))
             .presentationDetents([.medium, .large])
         }
     }
@@ -99,9 +114,7 @@ struct ExploreView: View {
             baseURL: store.websiteURL,
             panelClearance: layout.height(at: detent),
             attributionTop: attributionTop,
-            onLocation: { id in
-                if let location = store.catalog.locations.first(where: { $0.id == id }) { open(location.discoveryPlace) }
-            }, onNearbyLocations: openNearby,
+            locationIndices: store.mapLocationIndices, onNearbyLocations: openNearby,
             onStatus: { status in mapReady = status == "ready"; mapFailed = status == "failure" })
         return ExploreMapMotion(map: map, motion: panelMotion, layout: layout, detent: detent, active: isActive, usesMapbox: usesMapbox)
             .id(mapRetry)
@@ -146,21 +159,24 @@ struct ExploreView: View {
                 }
 
             HStack(spacing: 7) {
-                Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium))
+                Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium)).accessibilityHidden(true)
                 TextField("搜索地点", text: $query, prompt: Text("搜索地点").foregroundStyle(Color.hex(0xa4a6a7)))
-                    .font(.system(size: 15)).frame(maxHeight: .infinity)
+                    .font(.subheadline).accessibilityIdentifier("locationSearch")
                     .focused($searching).autocorrectionDisabled().submitLabel(.search)
                     .onSubmit { searching = false }
                 if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
                         .accessibilityLabel("清空地点搜索")
                 }
             }
             .buttonStyle(.plain)
-            .padding(.horizontal, 20).frame(height: ExplorePanelLayout.searchRowHeight)
+            .padding(.horizontal, 20).frame(minHeight: CGFloat(rowHeight))
             .background {
                 Capsule().strokeBorder(Color.hex(0xdfe1e2), lineWidth: 0.55)
-                    .frame(height: CGFloat(ExplorePanelLayout.searchHeight))
+                    .frame(height: max(CGFloat(ExplorePanelLayout.searchHeight), searchHeight))
             }
             .padding(.horizontal, inset)
 
@@ -174,19 +190,25 @@ struct ExploreView: View {
                     } else {
                         if featured.isEmpty {
                             if store.loading { ProgressView("正在加载作品…").padding(.horizontal, 18) }
-                            else { Text(store.error == nil ? "还没有可浏览的城市作品" : "作品暂时无法加载，请稍后重试")
+                            else if !store.photos.isEmpty && store.catalog.summaries.isEmpty {
+                                Text("地点目录暂时无法生成，请在图库下拉刷新。").font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 18)
+                            } else { Text(store.error == nil ? "还没有可浏览的城市作品" : "作品暂时无法加载，请稍后重试")
                                 .font(.subheadline).foregroundStyle(.secondary).padding(.horizontal, 18) }
                         } else {
-                            ScrollView(.horizontal) {
-                                LazyHStack(spacing: CGFloat(ExplorePanelLayout.cardSpacing)) {
-                                    ForEach(Array(featured.prefix(12))) { place in
-                                        if let photo = index.cover(for: place) {
-                                            ExploreCollectionCard(place: place, photo: photo, width: cardWidth) { open(place) }
+                            if typeSize.isAccessibilitySize {
+                                placeRows(Array(featured.prefix(12)), index: index)
+                            } else {
+                                ScrollView(.horizontal) {
+                                    LazyHStack(spacing: CGFloat(ExplorePanelLayout.cardSpacing)) {
+                                        ForEach(Array(featured.prefix(12))) { place in
+                                            if let photo = index.cover(for: place) {
+                                                ExploreCollectionCard(place: place, photo: photo, width: cardWidth) { open(place) }
+                                            }
                                         }
-                                    }
-                                }.padding(.horizontal, inset)
-                            }.frame(height: CGFloat(ExplorePanelLayout.cardHeight)).scrollIndicators(.hidden)
-                            Text("省份作品集").font(.system(size: 21, weight: .semibold, design: .serif))
+                                    }.padding(.horizontal, inset)
+                                }.frame(height: CGFloat(ExplorePanelLayout.cardHeight)).scrollIndicators(.hidden)
+                            }
+                            Text("省份作品集").font(.system(.title3, design: .serif, weight: .semibold))
                                 .padding(.horizontal, 18).padding(.top, 6)
                             provinceRows(index: index)
                         }
@@ -204,7 +226,7 @@ struct ExploreView: View {
                         },
                         cancelled: { settlePanel(at: detent, layout: layout, velocity: 0) }),
                         active: selectedTab.wrappedValue == AppSection.explore.rawValue && selectedCollection == nil,
-                        discoveryDetent: detent)
+                        discoveryDetent: detent, discoverySearchHeight: rowHeight)
                         .frame(width: 0, height: 0)
                 }
             }
@@ -290,15 +312,16 @@ struct ExploreView: View {
     private func collectionRow(title: String, subtitle: String, cover: Photo?) -> some View {
         HStack(spacing: 12) {
             if let cover, let config = store.config {
-                PhotoThumbnail(photo: cover, config: config)
+                PhotoThumbnail(photo: cover, config: config).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 5) {
-                Text(title).font(.system(size: 16, weight: .medium))
-                Text(subtitle).font(.system(size: 12)).foregroundStyle(.secondary)
+                Text(title).font(.body.weight(.medium))
+                Text(subtitle).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
-            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+            Image(systemName: "chevron.forward").font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
         }.padding(.vertical, 10).contentShape(Rectangle())
+            .accessibilityElement(children: .combine)
     }
 
     private func open(_ place: ExplorePlace) {
@@ -310,24 +333,27 @@ struct ExploreView: View {
 
     private func openNearby(_ ids: [String]) {
         guard isActive else { return }
-        let locations = Dictionary(store.catalog.locations.lazy.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first })
-        if ids.count == 1, let location = locations[ids[0]] {
+        let locations = ids.compactMap { id in
+            store.mapLocationIndices[id].map { store.catalog.locations[$0] }
+        }
+        guard locations.count == ids.count else { return }
+        if locations.count == 1, let location = locations.first {
             open(location.discoveryPlace)
             return
         }
-        var seen = Set<String>()
-        let photoIDs = Array(ids.lazy.compactMap { locations[$0] }.flatMap(\.photoIDs)
-            .filter { store.containsPhoto(withID: $0) && seen.insert($0).inserted }.prefix(80))
-        guard !photoIDs.isEmpty else { return }
+        let selection = NearbySelection(groups: locations.map(\.photoIDs)) { store.containsPhoto(withID: $0) }
+        guard !selection.photoIDs.isEmpty else { return }
         searching = false
-        selectedCollection = .nearby(photoIDs)
+        selectedCollection = .nearby(selection)
     }
 
     private func focusMap(on place: ExplorePlace) {
         if place.hasCoordinate {
+            // Keep the query for a return to the list, but reveal the selected
+            // marker even when Reduce Motion disables the map parallax.
+            if detent != .collapsed || panelMotion.drag != 0 { setDetent(.collapsed) }
             focus = ["id": .string(UUID().uuidString), "latitude": .number(place.latitude!),
-                "longitude": .number(place.longitude!), "zoom": .number(11)]
+                "longitude": .number(place.longitude!), "zoom": .number(11), "abovePanel": .bool(true)]
         }
     }
 }
@@ -375,10 +401,10 @@ private struct ExploreMapMotion: View {
     }
 }
 
-private enum DiscoveryCollection: Identifiable {
+enum DiscoveryCollection: Identifiable {
     case province(ProvinceCollection)
     case place(ExplorePlace)
-    case nearby([String])
+    case nearby(NearbySelection)
 
     var id: String {
         switch self {

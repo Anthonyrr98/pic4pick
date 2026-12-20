@@ -11,7 +11,8 @@ struct PhotoViewer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.galleryAppearance) private var theme
     @ScaledMetric(relativeTo: .subheadline) private var sectionTextSize: CGFloat = 15
-    let photos: [Photo]
+    private let originalIDs: [String]
+    @State private var pages: PhotoPageOrder
     let transition: PhotoPreviewSession?
     @State private var selectedID: String
     @State private var infoExpanded = false
@@ -22,12 +23,18 @@ struct PhotoViewer: View {
     @State private var activeMapPhotoID: String?
     @State private var liveMetadataPhotoID: String?
     @State private var metadataTask: Task<Void, Never>?
-    @State private var saving = false
+    @State private var saveTask: Task<Void, Never>?
+    @State private var saveID = UUID()
+    @State private var saveTitle = ""
+    @State private var downloadPercent: Int?
+    @State private var writingToLibrary = false
     @State private var saveMessage: String?
     @StateObject private var spatial = SpatialSceneModel()
 
     init(photos: [Photo], initialID: String, transition: PhotoPreviewSession? = nil) {
-        self.photos = photos
+        let ids = photos.map(\.id)
+        originalIDs = ids
+        _pages = State(initialValue: PhotoPageOrder(ids: ids))
         self.transition = transition
         _motion = State(initialValue: PhotoViewerMotion(native: transition != nil))
         _selectedID = State(initialValue: initialID)
@@ -37,9 +44,6 @@ struct PhotoViewer: View {
     private var isSceneActive: Bool {
         if let previewScene { return previewScene.activationState == .foregroundActive }
         return scenePhase == .active
-    }
-    private var visiblePhotos: [Photo] {
-        photos.filter { store.containsPhoto(withID: $0.id) }
     }
 
     var body: some View {
@@ -85,6 +89,7 @@ struct PhotoViewer: View {
                             .allowsHitTesting(infoExpanded).accessibilityHidden(true)
                     }
                     infoPanel(photo, layout: layout, controlHeight: sectionControlHeight)
+                        .id(photo.geographyKey)
                         .padding(.bottom, -geometry.safeAreaInsets.bottom)
                         .animation(panelAnimation, value: infoExpanded)
                 }
@@ -98,18 +103,30 @@ struct PhotoViewer: View {
             .overlay(alignment: .topLeading) {
                 Button { close() } label: {
                     FloatingGlassControl(symbol: "chevron.backward")
-                }.buttonStyle(.plain).accessibilityLabel("返回图库").padding(.leading, 4).padding(.top, 4)
+                }.buttonStyle(.plain).accessibilityLabel(transition?.selection.returnLabel ?? "返回图库")
+                    .accessibilityIdentifier("closePhoto").padding(.leading, 4).padding(.top, 4)
                     .modifier(PhotoViewerMovingLayer(motion: motion, layout: layout, expanded: infoExpanded, role: .back))
                     .allowsHitTesting(!infoExpanded)
                     .accessibilityHidden(infoExpanded)
             }
-            .overlay(alignment: .topTrailing) { spatialStatus.padding(.trailing, 12).padding(.top, 4) }
+            .overlay(alignment: .topTrailing) {
+                VStack(alignment: .trailing) {
+                    if saveTask != nil { saveStatus }
+                    spatialStatus
+                }.padding(.trailing, 12).padding(.top, 4)
+            }
         }
         .foregroundStyle(theme.ink).tint(theme.accent).preferredColorScheme(theme == .dark ? .dark : .light)
         .statusBarHidden(false)
-        .accessibilityAction(.escape) { close() }
+        .accessibilityAction(.escape) {
+            if infoExpanded { infoExpanded = false } else { close() }
+        }
         .onAppear { transition?.select(selectedID); prepareSpatial() }
-        .onDisappear { metadataTask?.cancel(); spatial.stop() }
+        .onDisappear {
+            metadataTask?.cancel()
+            spatial.stop()
+            if !writingToLibrary { saveTask?.cancel() }
+        }
         .task(id: photo?.id) {
             guard let id = photo?.id else { return }
             await transition?.waitUntilPresented()
@@ -125,7 +142,16 @@ struct PhotoViewer: View {
                   power.thermalState != .serious, power.thermalState != .critical else { return }
             prewarmedMapPhotoID = id // Only the local HTML; tiles wait until the panel opens.
         }
-        .onChange(of: photo?.id) { _, _ in
+        .onChange(of: store.photoListRevision, initial: true) { _, _ in
+            let available = originalIDs.filter { store.containsPhoto(withID: $0) }
+            if pages.ids != available { pages = PhotoPageOrder(ids: available) }
+        }
+        .onChange(of: photo?.renderKey) { old, new in
+            if old?.source.id == new?.source.id {
+                // A replacement image or frame invalidates the existing depth scene.
+                prepareSpatial()
+                return
+            }
             transition?.select(selectedID)
             metadataTask?.cancel(); activeMapPhotoID = nil; liveMetadataPhotoID = nil
             preparedPhotoID = nil; prewarmedMapPhotoID = nil
@@ -141,6 +167,12 @@ struct PhotoViewer: View {
             if let previewScene, notification.object as? UIWindowScene === previewScene { updateSceneActivity(active: false) }
         }
         .onChange(of: reduceMotion) { _, _ in prepareSpatial() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            spatial.updatePrefetchPolicy()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in
+            spatial.updatePrefetchPolicy()
+        }
         .onChange(of: infoExpanded) { _, presented in
             if presented { spatial.stop() }
             else if spatial.content == nil && !spatial.loading { prepareSpatial() }
@@ -151,7 +183,7 @@ struct PhotoViewer: View {
             spatial.stop()
             Task { await store.spatialClient?.clearCache() }
         }
-        .alert("保存照片", isPresented: Binding(get: { saveMessage != nil }, set: { if !$0 { saveMessage = nil } })) {
+        .alert("保存「\(saveTitle)」", isPresented: Binding(get: { saveMessage != nil }, set: { if !$0 { saveMessage = nil } })) {
             Button("好", role: .cancel) { saveMessage = nil }
         } message: { Text(saveMessage ?? "") }
     }
@@ -162,20 +194,20 @@ struct PhotoViewer: View {
                 spatial.rendererFailed(message, photoID: content.photoID)
             }.id(content.photoID)
         } else if photo != nil, let transition {
-            PhotoViewerPaging(photos: visiblePhotos, selectedID: $selectedID, session: transition) { item in
-                pagingPhoto(item, layout: layout)
+            PhotoViewerPaging(pages: pages, selectedID: $selectedID, session: transition) { id in
+                if let item = store.photo(withID: id) { pagingPhoto(item, layout: layout) }
             }
         } else if photo != nil {
-            let items = visiblePhotos
-            let center = items.firstIndex { $0.id == selectedID } ?? 0
+            let center = pages.index(of: selectedID) ?? 0
             TabView(selection: $selectedID) {
-                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                ForEach(pages.ids, id: \.self) { id in
                     Group {
-                        if abs(index - center) <= 2 {
+                        if let index = pages.index(of: id), abs(index - center) <= 2,
+                           let item = store.photo(withID: id) {
                             pagingPhoto(item, layout: layout)
                         }
                         else { Color.clear }
-                    }.tag(item.id)
+                    }.tag(id)
                 }
             }.tabViewStyle(.page(indexDisplayMode: .never))
         } else {
@@ -301,11 +333,10 @@ struct PhotoViewer: View {
         }
     }
 
-    private var selectedIndex: Int { visiblePhotos.firstIndex { $0.id == selectedID } ?? 0 }
-
     private func movePhoto(_ offset: Int) {
-        let next = selectedIndex + offset
-        if visiblePhotos.indices.contains(next) { selectedID = visiblePhotos[next].id }
+        if let next = pages.neighbor(of: selectedID, offset: offset), store.containsPhoto(withID: next) {
+            selectedID = next
+        }
     }
 
     private func prepareSpatial() {
@@ -325,9 +356,14 @@ struct PhotoViewer: View {
 
     private func moreActions(_ photo: Photo) -> some View {
         Menu {
-            Button { Task { await save(photo) } } label: {
-                Label(saving ? "正在保存…" : "保存原图到相册", systemImage: "arrow.down.to.line")
-            }.disabled(saving)
+            Button {
+                guard saveTask == nil else { return }
+                saveID = UUID()
+                saveTitle = photo.displayTitle
+                saveTask = Task { await save(photo) }
+            } label: {
+                Label(saveTask == nil ? "保存原图到相册" : "正在保存…", systemImage: "arrow.down.to.line")
+            }.disabled(saveTask != nil)
             Divider()
             Button {
                 infoExpanded = false
@@ -338,34 +374,57 @@ struct PhotoViewer: View {
             if !infoExpanded, spatial.content != nil {
                 Button(spatial.tiltEnabled ? "关闭倾斜控制" : "开启倾斜控制", systemImage: "iphone.radiowaves.left.and.right") { spatial.tiltEnabled.toggle() }
                 Button("重新校准", systemImage: "scope") { spatial.recenter() }
-                Button("上一张", systemImage: "chevron.left") { movePhoto(-1) }.disabled(selectedIndex <= 0)
-                Button("下一张", systemImage: "chevron.right") { movePhoto(1) }.disabled(selectedIndex >= visiblePhotos.count - 1)
+                Button("上一张", systemImage: "chevron.left") { movePhoto(-1) }
+                    .disabled(pages.neighbor(of: selectedID, offset: -1) == nil)
+                Button("下一张", systemImage: "chevron.right") { movePhoto(1) }
+                    .disabled(pages.neighbor(of: selectedID, offset: 1) == nil)
             }
         } label: { FloatingGlassControl(symbol: "ellipsis") }
             .accessibilityLabel("更多照片操作")
     }
-    private func isNearSelection(_ id: String) -> Bool {
-        guard let current = visiblePhotos.firstIndex(where: { $0.id == selectedID }),
-              let index = visiblePhotos.firstIndex(where: { $0.id == id }) else { return false }
-        return abs(current - index) <= 1
+
+    private var saveStatus: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(saveTitle).lineLimit(1)
+                if writingToLibrary { Text("正在写入相册…") }
+                else if let downloadPercent {
+                    Text(downloadPercent == 0 ? "正在下载原图…" : "正在下载 \(downloadPercent)%")
+                } else { Text("正在准备原图…") }
+            }.font(.caption).frame(maxWidth: 140, alignment: .leading)
+            if !writingToLibrary {
+                Button("取消") { saveTask?.cancel() }.frame(minHeight: 44)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 4)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 
     private func save(_ photo: Photo) async {
-        guard !saving else { return }
+        defer { saveTask = nil; downloadPercent = nil; writingToLibrary = false }
         guard let url = store.config?.mediaURL(GalleryCatalogEngine.media(photo, detail: true).original) else {
             saveMessage = "找不到这张照片的原图。"
             return
         }
-        saving = true
-        defer { saving = false }
         do {
+            try Task.checkCancellation()
             let permission = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+            try Task.checkCancellation()
             guard permission == .authorized || permission == .limited else {
                 throw ClientError.message("请在系统设置中允许见远方添加照片。")
             }
             // Download to disk instead of decoding a potentially 100 MB original into memory.
-            let (temporary, response) = try await URLSession.shared.download(from: url)
+            let operation = saveID
+            downloadPercent = 0
+            let delegate = OriginalDownloadProgress { percent in
+                if saveID == operation && saveTask != nil && !writingToLibrary && percent > (downloadPercent ?? 0) {
+                    downloadPercent = percent
+                }
+            }
+            let (temporary, response) = try await URLSession.shared.download(from: url, delegate: delegate)
             defer { try? FileManager.default.removeItem(at: temporary) }
+            try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 throw ClientError.message("原图下载失败，请稍后重试。")
             }
@@ -381,6 +440,12 @@ struct PhotoViewer: View {
             try FileManager.default.moveItem(at: temporary, to: imageFile)
             defer { try? FileManager.default.removeItem(at: imageFile) }
             let originalFilename = url.deletingPathExtension().lastPathComponent + "." + fileExtension
+            try Task.checkCancellation()
+            guard store.photo(withID: photo.id)?.imageURL == photo.imageURL else {
+                throw ClientError.message("作品已更新，请重新打开后保存。")
+            }
+            // Photos cannot cancel a transaction once submitted.
+            writingToLibrary = true
             try await PHPhotoLibrary.shared().performChanges {
                 let request = PHAssetCreationRequest.forAsset()
                 let options = PHAssetResourceCreationOptions()
@@ -393,11 +458,33 @@ struct PhotoViewer: View {
                 request.addResource(with: .photo, fileURL: imageFile, options: options)
             }
             saveMessage = "原图已保存到相册。"
+        } catch is CancellationError {
+            return
+        } catch let error as URLError where error.code == .cancelled {
+            return
         } catch let error as PHPhotosError where error.code == .invalidResource {
             saveMessage = "系统相册无法导入这张原图。"
         } catch {
             saveMessage = error.localizedDescription
         }
+    }
+}
+
+private final class OriginalDownloadProgress: NSObject, URLSessionDownloadDelegate {
+    private let report: @MainActor @Sendable (Int) -> Void
+    init(report: @escaping @MainActor @Sendable (Int) -> Void) { self.report = report }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite total: Int64) {
+        guard total > 0 else { return }
+        let percent = Int(min(100, 100 * Double(totalBytesWritten) / Double(total)))
+        // Only enqueue a main-thread update when crossing a percentage boundary.
+        guard Double(percent) > 100 * Double(totalBytesWritten - bytesWritten) / Double(total) else { return }
+        Task { @MainActor [report] in report(percent) }
+    }
+
+    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        // The async download call owns the temporary file.
     }
 }
 

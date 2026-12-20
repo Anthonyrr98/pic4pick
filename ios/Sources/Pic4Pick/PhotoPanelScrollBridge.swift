@@ -7,11 +7,13 @@ struct PhotoPanelScrollBridge: UIViewRepresentable {
     let interaction: PhotoPanelInteraction
     let active: Bool
     var discoveryDetent: ExplorePanelDetent?
+    var discoverySearchHeight = ExplorePanelLayout.searchRowHeight
     func makeUIView(context: Context) -> Anchor {
         let view = Anchor(); view.isUserInteractionEnabled = false; return view
     }
     func updateUIView(_ view: Anchor, context: Context) {
         view.interaction = interaction; view.active = active
+        view.discoverySearchHeight = discoverySearchHeight
         view.discoveryDetent = discoveryDetent
         view.attach()
         DispatchQueue.main.async { [weak view] in view?.attach() }
@@ -20,6 +22,7 @@ struct PhotoPanelScrollBridge: UIViewRepresentable {
     @MainActor final class Anchor: UIView {
         var interaction: PhotoPanelInteraction?
         var active = false
+        var discoverySearchHeight = ExplorePanelLayout.searchRowHeight
         var discoveryDetent: ExplorePanelDetent? {
             didSet {
                 if oldValue == .expanded, discoveryDetent != .expanded, let scroll {
@@ -106,7 +109,7 @@ struct PhotoPanelScrollBridge: UIViewRepresentable {
         private func receiveDiscoveryTouch(_ touch: UITouch, in scroll: UIScrollView) -> Bool {
             guard let window = scroll.window, let touchedView = touch.view else { return false }
             let listFrame = scroll.convert(scroll.bounds, to: window)
-            let headerHeight = ExplorePanelLayout.handleHeight + ExplorePanelLayout.searchRowHeight
+            let headerHeight = ExplorePanelLayout.handleHeight + discoverySearchHeight
             let panelFrame = CGRect(x: listFrame.minX, y: listFrame.minY - headerHeight,
                 width: listFrame.width, height: listFrame.height + headerHeight)
             let shape = UnevenRoundedRectangle(topLeadingRadius: ExplorePanelLayout.cornerRadius,

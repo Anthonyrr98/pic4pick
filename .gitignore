@@ -21,7 +21,6 @@ __pycache__/
 .env
 .env.local
 .env.*.local
-miniapp/project.private.config.json
 supabase/.temp/*
 !supabase/.temp/cli-latest
 

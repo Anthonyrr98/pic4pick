@@ -17,8 +17,9 @@ actor SpatialDepthClient {
         session = URLSession(configuration: settings)
     }
 
-    private func request(_ url: URL, publicRead: Bool = false, body: Data? = nil) -> URLRequest {
+    private func request(_ url: URL, publicRead: Bool = false, body: Data? = nil, prefetch: Bool = false) -> URLRequest {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+        request.allowsConstrainedNetworkAccess = !prefetch
         if publicRead {
             request.setValue(config.publicKey, forHTTPHeaderField: "apikey")
             request.setValue("public", forHTTPHeaderField: "Accept-Profile")
@@ -30,14 +31,13 @@ actor SpatialDepthClient {
 
     private func fetch(_ request: URLRequest) async throws -> Data {
         try Task.checkCancellation()
-        let (data, response) = try await session.data(for: request)
-        try Task.checkCancellation()
-        guard let http = response as? HTTPURLResponse else { throw SpatialFailure.message("空间照片读取失败。") }
-        guard (200..<300).contains(http.statusCode) else { throw SpatialFailure.http(http.statusCode) }
+        let (data, _) = try await BoundedDownload.read(request, session: session, limit: 1_048_576) { http in
+            guard (200..<300).contains(http.statusCode) else { throw SpatialFailure.http(http.statusCode) }
+        }
         return data
     }
 
-    private func metadata(_ photoID: String) async throws -> SpatialMetadata? {
+    private func metadata(_ photoID: String, prefetch: Bool) async throws -> SpatialMetadata? {
         guard UUID(uuidString: photoID) != nil else { throw SpatialFailure.message("无效的照片编号。") }
         var components = URLComponents(string: config.supabaseURL + "/rest/v1/photo_spatial")
         components?.queryItems = [.init(name: "select", value: "photo_id,generation,status,storage_backend,depth_path,width,height"),
@@ -45,20 +45,20 @@ actor SpatialDepthClient {
         guard let url = components?.url, ClientConfig.httpsURL(url.absoluteString) != nil else {
             throw SpatialFailure.message("空间照片服务地址无效。")
         }
-        let rows = try JSONDecoder().decode([SpatialMetadata].self, from: await fetch(request(url, publicRead: true)))
+        let rows = try JSONDecoder().decode([SpatialMetadata].self, from: await fetch(request(url, publicRead: true, prefetch: prefetch)))
         guard let row = rows.first else { return nil }
         guard row.photoID == photoID else { throw SpatialFailure.message("空间照片编号不匹配。") }
         return row
     }
 
-    private func signedURL(_ row: SpatialMetadata) async throws -> URL {
+    private func signedURL(_ row: SpatialMetadata, prefetch: Bool) async throws -> URL {
         let data: Data
         let raw: String
         if row.storageBackend == "oss" {
             guard let url = ClientConfig.httpsURL(config.apiBaseURL + "/api/photos/\(row.photoID)/spatial-depth") else {
                 throw SpatialFailure.message("空间照片服务地址无效。")
             }
-            data = try await fetch(request(url))
+            data = try await fetch(request(url, prefetch: prefetch))
             struct Signature: Decodable { let signedUrl: String; let generation: String }
             let value = try JSONDecoder().decode(Signature.self, from: data)
             guard value.generation == row.generation else { throw SpatialFailure.message("照片已更新，请重新打开空间场景。") }
@@ -70,7 +70,7 @@ actor SpatialDepthClient {
                 throw SpatialFailure.message("景深存储地址无效。")
             }
             data = try await fetch(request(url,
-                publicRead: true, body: Data("{\"expiresIn\":300}".utf8)))
+                publicRead: true, body: Data("{\"expiresIn\":300}".utf8), prefetch: prefetch))
             struct Signature: Decodable { let signedURL: String }
             let value = try JSONDecoder().decode(Signature.self, from: data)
             raw = value.signedURL.hasPrefix("/") ? config.supabaseURL + "/storage/v1" + value.signedURL : value.signedURL
@@ -83,7 +83,7 @@ actor SpatialDepthClient {
         let deadline = ContinuousClock.now.advanced(by: .seconds(30))
         while true {
             try Task.checkCancellation()
-            guard let row = try await metadata(photoID) else {
+            guard let row = try await metadata(photoID, prefetch: !poll) else {
                 // RLS returns no row for a hidden/removed photo. Do not reuse cached depth.
                 cache.removeAll { $0.key.hasPrefix(photoID + ":") }
                 if !poll { return nil }
@@ -99,10 +99,10 @@ actor SpatialDepthClient {
                     if cached.depth.width == width && cached.depth.height == height { cache.append(cached); return cached.depth }
                 }
                 let png: Data
-                do { png = try await fetch(request(try await signedURL(row))) }
+                do { png = try await fetch(request(try await signedURL(row, prefetch: !poll), prefetch: !poll)) }
                 catch SpatialFailure.http(let code) where code == 401 || code == 403 {
                     // Refresh one expired signature, without an unbounded retry loop.
-                    png = try await fetch(request(try await signedURL(row)))
+                    png = try await fetch(request(try await signedURL(row, prefetch: !poll), prefetch: !poll))
                 }
                 let depth = try Self.decode(png, width: width, height: height)
                 try Task.checkCancellation()

@@ -1,5 +1,6 @@
 import Foundation
 import JavaScriptCore
+import OSLog
 
 struct CityCollection: Decodable, Equatable, Identifiable, Sendable {
     let id: String
@@ -78,7 +79,11 @@ final class GalleryCatalogEngine {
         guard let context, let data = try? JSONEncoder().encode(photos),
               let input = try? JSONSerialization.jsonObject(with: data),
               let result = context.objectForKeyedSubscript("Pic4PickShared")?.forProperty("catalog")?.call(withArguments: [input])?.toString(),
-              let decoded = try? JSONDecoder().decode(GalleryCatalog.self, from: Data(result.utf8)) else { return .empty }
+              let decoded = try? JSONDecoder().decode(GalleryCatalog.self, from: Data(result.utf8)),
+              photos.isEmpty || !decoded.summaries.isEmpty else {
+            Logger(subsystem: "com.rlzhao.pic4pick", category: "GalleryCatalog").error("Gallery catalog generation failed")
+            return .empty
+        }
         return decoded
     }
     @MainActor static func media(_ photo: Photo, detail: Bool) -> Media {

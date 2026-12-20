@@ -3,10 +3,13 @@ import { buildGaodeRasterMaplibreStyle } from '../../src/utils/gaodeMapStyle';
 import { createPhotoAddressResolver } from '../../src/utils/photoAddress';
 import { EXPLORE_MARKER_COLORS } from '../../packages/shared/exploreMarkerStyle';
 import { inferWebMapPreset } from '../../packages/shared/adminSettings';
-import { fromMapCoordinates } from '../../miniapp/src/platform/coordinates';
+import { fromMapCoordinates } from '../../packages/shared/mapCoordinates';
 
 declare const __WORKER_SOURCE__: string;
 declare const __MAPBOX_ENABLED__: boolean;
+// esbuild resolves these synchronously. Only initialize the selected SDK.
+declare function require(name: './MapboxDiscovery'): typeof import('./MapboxDiscovery');
+declare function require(name: 'maplibre-gl/dist/maplibre-gl.mjs'): typeof import('maplibre-gl');
 type MapboxDiscovery = typeof import('./MapboxDiscovery');
 const loadMapboxDiscovery = (): MapboxDiscovery | null => __MAPBOX_ENABLED__ ? require('./MapboxDiscovery') : null;
 let mapboxDiscovery: MapboxDiscovery | null = null;
@@ -42,14 +45,17 @@ const markers = new Map<string, MarkerEntry>();
 const discoveryColors = ['#72583e', '#454c48', '#4f6142', '#486878', '#85725a', '#805a4f', '#5f736d', '#4e5461'];
 const chinaOverview = { longitude: 106, latitude: 35.5, longitudeSpan: 47 };
 
+function centerAbovePanel(longitude: number, latitude: number, degreesPerPixel: number, clearance: number): [number, number] {
+  const mercator = Math.log(Math.tan(Math.PI / 4 + latitude * Math.PI / 360));
+  const shift = clearance * degreesPerPixel * Math.PI / 360;
+  return [longitude, Math.atan(Math.sinh(mercator - shift)) * 180 / Math.PI];
+}
+
 function initialCamera() {
   const { longitude, latitude, longitudeSpan } = chinaOverview;
   const degreesPerPixel = longitudeSpan / Math.max(1, innerWidth);
   const zoom = Math.max(2, Math.min(4, Math.log2(360 / (256 * degreesPerPixel))));
-  const mercator = Math.log(Math.tan(Math.PI / 4 + latitude * Math.PI / 360));
-  // Keep the geographical center centered in the part of the map above the sheet.
-  const shift = Math.min(panelPadding, innerHeight * 0.30) * degreesPerPixel * Math.PI / 360;
-  const center: [number, number] = [longitude, Math.atan(Math.sinh(mercator - shift)) * 180 / Math.PI];
+  const center = centerAbovePanel(longitude, latitude, degreesPerPixel, Math.min(panelPadding, innerHeight * 0.30));
   return { center, zoom };
 }
 
@@ -105,7 +111,8 @@ async function startMapbox(next: any, revision: number) {
     const { latitude, longitude } = detailMapboxPoint(next);
     camera = { center: [longitude, latitude], zoom: next.focus.zoom || 11 };
   }
-  const value = mapboxDiscovery!.createMap(mapElement, next.config.VITE_MAPBOX_PUBLIC_TOKEN, camera);
+  const value = mapboxDiscovery!.createMap(mapElement, next.config.VITE_MAPBOX_PUBLIC_TOKEN, camera,
+    next.compactMarkers ? 'bottom-left' : 'bottom-right');
   map = value; provider = 'mapbox';
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => finish(new Error('map ready timeout')), 8000);
@@ -128,7 +135,7 @@ async function startMapbox(next: any, revision: number) {
   if (next.compactMarkers) {
     value.on('click', ({ point }) => {
       if (!payload?.active || map !== value || !mapboxDiscovery) return;
-      const ids = mapboxDiscovery.nearbyIDs(value, point, payload.locations);
+      const ids = mapboxDiscovery.nearbyIDs(value, point);
       if (ids.length) post('nearbyLocations', { ids });
     });
   }
@@ -314,8 +321,20 @@ function draw(next: any, updateMarkers = true) {
       fitLocations(next, clearance, next.reduceMotion);
       focusID = focus.id;
     } else if (Number.isFinite(focus.latitude) && Number.isFinite(focus.longitude)) {
-      if (provider === 'amap') map.setZoomAndCenter(focus.zoom || 11, [focus.longitude, focus.latitude], next.reduceMotion, 700);
-      else map.flyTo({ center: [focus.longitude, focus.latitude], zoom: focus.zoom || 11, duration: next.reduceMotion ? 0 : 700 });
+      const zoom = focus.zoom || 11;
+      const abovePanel = next.compactMarkers && focus.abovePanel;
+      const center = [focus.longitude, focus.latitude];
+      if (provider === 'amap') {
+        const target = abovePanel
+          ? centerAbovePanel(focus.longitude, focus.latitude, 360 / (256 * 2 ** zoom), clearance) : center;
+        map.setZoomAndCenter(zoom, target, next.reduceMotion, 700);
+      } else {
+        map.flyTo({ center, zoom, duration: next.reduceMotion ? 0 : 700,
+          ...(abovePanel ? {
+            // Fit within the visible area and clear any previous fitBounds padding.
+            padding: { top: 0, right: 0, bottom: 0, left: 0 }, offset: [0, -clearance / 2],
+          } : {}) });
+      }
       focusID = focus.id;
     }
   }

@@ -82,6 +82,10 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.goto(`${baseUrl}/__p2-test__`);
   await page.waitForFunction(() => document.querySelector('.photo-card img.loaded'));
+  // Loading fonts or settling an entry transform can legitimately invalidate
+  // the first rectangle. Measure pointer updates with a stable grid.
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForFunction(() => !document.querySelector('.photo-card').style.opacity);
   const card = page.locator('.photo-card').first();
   await card.hover();
   const box = await card.boundingBox();
@@ -97,8 +101,27 @@ try {
   assert.ok(await page.evaluate(() => window.p2.animations()) <= commits,
     'Pointer updates do not create tweens while unrelated entry animations may finish');
   assert.equal(await page.locator('.photo-card').nth(1).evaluate(el => getComputedStyle(el).transform), 'none');
+  const reentry = await page.evaluate(() => {
+    const [one, two] = document.querySelectorAll('.photo-card');
+    const move = (from, to) => {
+      const event = relatedTarget => ({ bubbles: true, pointerType: 'mouse', relatedTarget });
+      from.dispatchEvent(new PointerEvent('pointerout', event(to)));
+      to.dispatchEvent(new PointerEvent('pointerover', event(from)));
+    };
+    const lift = () => new DOMMatrix(getComputedStyle(one).transform).m42;
+    const before = lift();
+    move(one, two);
+    const leaving = lift();
+    move(two, one);
+    return { before, leaving, resumed: lift(), reads: window.layoutReads };
+  });
+  assert.ok(reentry.before < -0.1 && reentry.before >= -3.1, 'Desktop lift is visible but subtle');
+  assert.equal(reentry.leaving, reentry.before, 'Moving across cards allows the previous one to ease back');
+  assert.equal(reentry.resumed, reentry.before, 'Re-entering a settling card resumes from its rendered pose');
+  assert.equal(reentry.reads, 0, 'Re-entry uses the untransformed rectangle');
   await page.mouse.move(0, 0);
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.photo-card')).transform === 'none');
+  await page.waitForFunction(() => !document.querySelector('.photo-card[data-motion-hover]'));
+  assert.equal(await card.evaluate(el => getComputedStyle(el).transform), 'none');
   assert.equal(await card.evaluate(el => getComputedStyle(el).willChange), 'auto');
   await card.hover();
   await page.emulateMedia({reducedMotion:'reduce'});

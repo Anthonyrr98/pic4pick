@@ -4,6 +4,12 @@
 
 这是一个用于 Pic4Pick 项目的后端服务器，提供图片上传、存储和管理功能。
 
+## 管理端列表与审核
+
+`GET /api/admin/photos` 按作品 ID 分页读取全部记录，按创建时间从新到旧返回。任一页读取失败会让整个请求失败，客户端保留上次成功的列表。
+
+审核使用 `PATCH /api/admin/photos/:id`，只传 `status` 和可选的 `reject_reason`。通过或拒绝仅能处理待审作品，重新提交仅能处理已拒绝的作品。并发审核或作品已删除时返回 409。普通编辑找不到作品时返回 404。成功响应的 `data` 包含更新后的单条记录，批量操作结束后统一刷新列表。
+
 ## 管理端作品删除与图片清理
 
 `DELETE /api/admin/photos/:id` 统一处理单张和批量删除。后端先把图片清理任务写入现有的 `app_settings` 表（`oss_cleanup:<作品 id>`），再删除作品记录，确认记录不存在后才删除对应 OSS 原图和高清预览。其他作品仍引用的图片会保留，不会猜测并删除其他目录中的同名文件。
@@ -47,7 +53,9 @@ Render 免费实例限制出站 SMTP 端口 25、465、587（[官方说明](http
 
 ### 点赞 IP 记录
 
-按数据库迁移、后端、iOS 的顺序发布。数据库先应用 `20261012072633_record_photo_like_ips.sql` 与 `20261107175941_harden_photo_likes_and_gallery_paging.sql`，后端再上线 `PATCH /api/v2/photos/:id/likes`。v2 请求包含 `delta` 和随机 UUID v4 `operationId`，同一操作可重试并返回当前计数，操作 ID 与不同作品或增量组合会返回 409。iOS 在收到确认前复用同一操作 ID。旧版 Web、小程序和 iOS 的点赞路由继续接收只含 `delta` 的请求，其重试语义维持原样。
+先核对数据库已按顺序应用 `20261012072633_record_photo_like_ips.sql` 与 `20261107175941_harden_photo_likes_and_gallery_paging.sql`，再发布支持 `PATCH /api/v2/photos/:id/likes` 的后端，最后发布 Web 和 iOS。v2 请求包含 `delta` 和随机 UUID v4 `operationId`，同一操作可重试并返回当前计数，操作 ID 与不同作品或增量组合会返回 409。旧版 Web 和 iOS 的点赞路由继续接收只含 `delta` 的请求。
+
+新版 Web 和 iOS 在确认前复用同一操作 ID。Web 首次收到 429 时恢复原状态。响应丢失时自动重试一次，仍无法确认时允许在 7 天内再次点击同一张照片的爱心继续重试。确认成功后，页面和缓存都使用服务端返回的计数。
 
 IP 来自 Express 的 `req.ip`，支持 IPv4 / IPv6。IPv4 映射地址会去掉 `::ffff:` 前缀。Render Web 服务沿用单跳代理信任，使用转发链中距离应用最近的地址。本地直连默认使用套接字地址，忽略客户端提供的转发头。如果将服务接入私有网络或改变入口路径，需按实际代理地址重新配置并验证限流。[Express 代理说明](https://expressjs.com/en/guide/behind-proxies/) · [Render 私有网络说明](https://render.com/docs/private-network)
 

@@ -7,6 +7,10 @@ import { createHash } from 'node:crypto';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const [environment, file] = process.argv.slice(2);
 if (!['staging', 'production'].includes(environment)) throw new Error('Usage: node ios/scripts/prepare.mjs staging|production [env-file]');
+const internalPreview = process.env.PIC4PICK_INTERNAL_MAP_PREVIEW === '1';
+if (environment === 'production' && internalPreview) {
+  throw new Error('PIC4PICK_INTERNAL_MAP_PREVIEW is only allowed in staging. No resources were written.');
+}
 const env = {};
 for (const line of (file ? await readFile(file, 'utf8') : '').split(/\r?\n/)) {
   const match = line.match(/^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*$/);
@@ -64,7 +68,8 @@ const map = await build({ ...common, entryPoints: [path.join(root, 'ios/Web/Map.
     'import.meta.url': JSON.stringify('https://pic.rlzhao.com/'), 'import.meta.env': '{}' } });
 let css = await readFile(path.join(root, 'node_modules/maplibre-gl/dist/maplibre-gl.css'), 'utf8');
 if (mapboxToken) css += '\n' + await readFile(path.join(root, 'node_modules/mapbox-gl/dist/mapbox-gl.css'), 'utf8');
-if (process.env.PIC4PICK_INTERNAL_MAP_PREVIEW === '1') {
+if (internalPreview) {
+  css += '\n/* PIC4PICK_INTERNAL_MAP_PREVIEW */';
   css += '\n:is(.discovery-map,.photo-detail-map) :is(.mapboxgl-ctrl-logo,.maplibregl-ctrl-logo,.amap-logo){display:none!important}';
   css += '\n.mapbox-discovery .mapboxgl-ctrl-attrib{display:none!important}';
 }
@@ -84,4 +89,5 @@ await copyFile(path.join(root, 'node_modules/maplibre-gl/LICENSE.txt'), path.joi
 const mapboxLicense = path.join(resources, 'Mapbox-LICENSE.txt');
 if (mapboxToken) await copyFile(path.join(root, 'node_modules/mapbox-gl/LICENSE.txt'), mapboxLicense);
 else await rm(mapboxLicense, { force: true });
-console.log('已生成共享城市规则、网站地图引擎、公开地图配置和胶片分区素材。');
+console.log('已生成共享城市规则、网站地图引擎、公开地图配置和胶片分区素材。', environment,
+  internalPreview ? '内部地图预览' : '标准地图署名');

@@ -113,16 +113,22 @@ struct GalleryBackdrop: View {
         .task {
             filmArtwork = await ImageCache.shared.bundledArtwork("film-desktop")
         }
-        .task(id: film ? nil : photo?.id) {
+        .task(id: film ? nil : photo?.imageSource) {
             guard !film else { return }
-            if let photo, let url = store.config?.mediaURL(photo.thumbnailURL.isEmpty ? photo.imageURL : photo.thumbnailURL) {
-                let loaded = try? await ImageCache.shared.load(url, size: 900)
-                guard !Task.isCancelled else { return }
-                // Keep the previous image visible until the replacement is ready.
-                if let loaded { image = (photo.id, loaded) }
-            } else {
+            guard let photo, let config = store.config else {
                 image = nil
+                return
             }
+            // Match the card's URL and decoded size to share both downloads and bitmaps.
+            for candidate in GalleryCatalogEngine.media(photo, detail: false).candidates {
+                guard !Task.isCancelled else { return }
+                guard let url = config.mediaURL(candidate),
+                      let loaded = try? await ImageCache.shared.load(url, size: ImageCache.thumbnailMaxPixels),
+                      !Task.isCancelled else { continue }
+                image = (photo.id, loaded)
+                return
+            }
+            if !Task.isCancelled { image = nil }
         }
     }
 }

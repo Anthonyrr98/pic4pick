@@ -192,7 +192,7 @@ try {
         ],
       });
       const waitForTrack = expected => page.waitForFunction(value => (
-        getComputedStyle(document.querySelector('.lightbox-photo-track')).translate === value
+        getComputedStyle(document.querySelector('.lightbox-media')).translate === value
       ), expected);
       await sendTouch('touchStart');
       await sendTouch('touchMove', 4, 60);
@@ -219,7 +219,7 @@ try {
       }
       await sendTouch('touchStart');
       await sendTouch('touchMove', -90);
-      await waitForTrack(reducedMotion === 'reduce' ? 'none' : '-90px');
+      await waitForTrack('-90px');
       await sendTouch('touchEnd');
       await page.waitForFunction(() => document.querySelector('#lightbox-title').textContent === 'Motion 2');
       await waitForTrack('none');
@@ -299,6 +299,10 @@ try {
           node.style.removeProperty('visibility');
         });
         await page.setViewportSize({ width: 1200, height: 900 });
+        // The resize handler cancels any in-flight shared transition. Wait
+        // for reflow and a visible source before starting the desktop check.
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        await card.scrollIntoViewIfNeeded();
         await card.press('Enter');
         await page.locator('[data-shared-photo-motion="enter"]').waitFor({ state: 'attached' });
         await page.locator('.lightbox-shared-photo').waitFor({ state: 'detached' });

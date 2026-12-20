@@ -19,30 +19,45 @@ function useEntryMotion(rootRef, active, revision, kind) {
     const seen = new Set();
     const running = new Set();
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const finish = () => { [...running].forEach(tween => tween.progress(1)); };
+    const finish = () => { running.forEach(tween => tween.progress(1)); };
+    const grid = kind === 'grid';
+    const selector = grid ? ':scope > .photo-card' : '.app-header, #gallery-view .tab-strip';
     const update = contextSafe(() => {
       if (!stateRef.current.active || !stateRef.current.ready) { finish(); return; }
-      const selector = kind === 'grid' ? '.photo-card' : '.app-header, #gallery-view .tab-strip';
+      const append = grid && seen.size > 0;
       const fresh = [...root.querySelectorAll(selector)].filter(node => {
-        const key = kind === 'grid' ? node.dataset.photoId : node;
+        const key = grid ? node.dataset.photoId : node;
         if (seen.has(key)) return false;
         seen.add(key);
-        return true;
+        // The print already has its own reveal. Keep the frame still.
+        return !grid || !node.classList.contains('has-film-negative');
       });
       if (preference.matches || document.hidden || !fresh.length) return;
-      // Off-screen additions appear normally; scrolling must not wait for entry.
-      const visible = kind === 'grid' ? fresh.filter(node => {
+      // Reveal entire rows together. Read each new card only once, before the
+      // first animation write, and don't delay photos appended while browsing.
+      const delays = [];
+      let lastTop;
+      let delay = 0;
+      const visible = grid ? fresh.filter(node => {
         const rect = node.getBoundingClientRect();
-        return rect.bottom > 0 && rect.top < window.innerHeight + 32;
+        if (rect.bottom <= 0 || rect.top >= window.innerHeight) return false;
+        if (!append && lastTop != null && Math.abs(rect.top - lastTop) > 1) {
+          delay = Math.min(ENTRY_MOTION.maxRowDelay, delay + ENTRY_MOTION.rowGap);
+        }
+        delays.push(delay);
+        lastTop = rect.top;
+        return true;
       }) : fresh;
       if (!visible.length) return;
+      // Independent translate leaves the card transform available to hover/Flip.
+      const from = append ? {} : { translate: `0px ${ENTRY_MOTION.offset}px` };
+      const to = append ? {} : { translate: '0px 0px' };
       let tween;
-      tween = gsap.fromTo(visible, { opacity: 0, ...(kind === 'grid' ? { '--entry-y': '6px' } : { y: 8 }) }, {
-        opacity: 1, ...(kind === 'grid' ? { '--entry-y': '0px' } : { y: 0 }),
-        duration: ENTRY_MOTION.duration, ease: ENTRY_MOTION.ease,
-        stagger: kind === 'grid' ? { amount: Math.min(ENTRY_MOTION.maxCardDelay,
-          (visible.length - 1) * ENTRY_MOTION.cardGap) } : ENTRY_MOTION.headerGap,
-        clearProps: kind === 'grid' ? 'opacity,--entry-y' : 'opacity,transform',
+      tween = gsap.fromTo(visible, { opacity: 0, ...from }, {
+        opacity: 1, ...to,
+        duration: append ? ENTRY_MOTION.append : ENTRY_MOTION.duration, ease: ENTRY_MOTION.ease,
+        stagger: grid ? (index) => delays[index] : ENTRY_MOTION.headerGap,
+        clearProps: append ? 'opacity' : 'opacity,translate',
         onComplete: () => running.delete(tween),
       });
       running.add(tween);
@@ -54,11 +69,17 @@ function useEntryMotion(rootRef, active, revision, kind) {
     preference.addEventListener('change', preferenceChanged);
     document.addEventListener('visibilitychange', visibilityChanged);
     root.addEventListener('gallerylayoutstart', finish);
+    root.addEventListener('pointerdown', finish, { passive: true });
+    root.addEventListener('focusin', finish);
+    window.addEventListener('scroll', finish, { passive: true });
     return () => {
       running.forEach(tween => tween.kill()); running.clear(); seen.clear();
       preference.removeEventListener('change', preferenceChanged);
       document.removeEventListener('visibilitychange', visibilityChanged);
       root.removeEventListener('gallerylayoutstart', finish);
+      root.removeEventListener('pointerdown', finish);
+      root.removeEventListener('focusin', finish);
+      window.removeEventListener('scroll', finish);
       updateRef.current = null;
     };
   }, { scope: rootRef });

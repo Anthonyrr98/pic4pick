@@ -28,6 +28,7 @@ targets:
           - $(SRCROOT)/scripts/check-client-config.py
           - $(SRCROOT)/Sources/Pic4Pick/Resources/ClientConfig.json
           - $(SRCROOT)/Sources/Pic4Pick/Resources/PublicMapConfig.json
+          - $(SRCROOT)/Sources/Pic4Pick/Resources/GalleryMap.html
         basedOnDependencyAnalysis: false
         showEnvVars: false
         script: |

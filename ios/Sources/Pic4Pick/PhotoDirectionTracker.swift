@@ -37,7 +37,7 @@ final class PhotoDirectionTracker: NSObject, ObservableObject, @MainActor CLLoca
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard updating, let fix = locations.last, fix.horizontalAccuracy >= 0,
+        guard updating, let fix = locations.last, fix.horizontalAccuracy >= 0, CLLocationCoordinate2DIsValid(fix.coordinate),
               abs(fix.timestamp.timeIntervalSinceNow) <= 20 else { return }
         location = fix
     }
@@ -65,6 +65,8 @@ final class PhotoDirectionTracker: NSObject, ObservableObject, @MainActor CLLoca
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         guard updating else { return }
+        location = nil
+        heading.send(nil)
         if (error as? CLError)?.code == .denied { updateTracking() }
     }
 

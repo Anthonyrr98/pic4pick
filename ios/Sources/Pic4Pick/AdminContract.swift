@@ -70,6 +70,10 @@ struct PhotoDraft: Codable, Sendable, Equatable {
             guard let n = Double(value.trimmingCharacters(in: .whitespacesAndNewlines)), n.isFinite, range?.contains(n) != false else { throw AdminFailure.message("\(name)格式或范围不正确。") }
             return .number(n)
         }
+        let score = try number(rating, name: "评分", range: 0...10)
+        if case let .number(value) = score, value.rounded() != value {
+            throw AdminFailure.message("评分请填写 0～10 的整数。")
+        }
         let stock = filmStock.trimmingCharacters(in: .whitespacesAndNewlines)
         // Remove obsolete stock tags so clearing/changing a stock never restores an old frame.
         let cleanedTags = tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -88,7 +92,7 @@ struct PhotoDraft: Codable, Sendable, Equatable {
             "shot_date": shotDate.isEmpty ? .null : .string(shotDate),
             "latitude": try number(latitude, name: "纬度", range: -90...90),
             "longitude": try number(longitude, name: "经度", range: -180...180),
-            "altitude": try number(altitude, name: "海拔"), "rating": try number(rating, name: "评分", range: 0...5)]
+            "altitude": try number(altitude, name: "海拔"), "rating": score]
     }
 }
 

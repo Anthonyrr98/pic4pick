@@ -1,5 +1,18 @@
 import Foundation
 
+struct SearchQuery: Equatable {
+    let words: [String]
+    var isEmpty: Bool { words.isEmpty }
+
+    init(_ input: String) {
+        words = input.split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    func matches(_ text: String) -> Bool {
+        words.allSatisfy { text.localizedStandardContains($0) }
+    }
+}
+
 struct Photo: Identifiable, Codable, Equatable, Sendable {
     let id: String
     let title: String
@@ -7,6 +20,7 @@ struct Photo: Identifiable, Codable, Equatable, Sendable {
     let country: String
     let category: String
     let tags: String
+    let searchable: String
     let imageURL: String
     let thumbnailURL: String
     let latitude: Double?
@@ -21,6 +35,7 @@ struct Photo: Identifiable, Codable, Equatable, Sendable {
     let shutter: String
     let iso: String
     let filmStock: String
+    let frameStock: String
     let shotDate: String
     let createdAt: String
     let status: String
@@ -44,45 +59,97 @@ struct Photo: Identifiable, Codable, Equatable, Sendable {
             return ""
         }
         func number(_ key: CodingKeys) -> Double? {
-            if let value = try? c.decode(Double.self, forKey: key) { return value }
-            return Double(text(key))
+            let value = (try? c.decode(Double.self, forKey: key)) ?? Double(text(key))
+            return value?.isFinite == true ? value : nil
         }
         id = try c.decode(String.self, forKey: .id)
         imageURL = try c.decode(String.self, forKey: .imageURL)
         title = text(.title); location = text(.location); country = text(.country)
-        category = text(.category); tags = text(.tags); thumbnailURL = text(.thumbnailURL)
-        latitude = number(.latitude); longitude = number(.longitude)
-        altitude = number(.altitude); rating = number(.rating); rejectReason = text(.rejectReason)
+        tags = text(.tags); thumbnailURL = text(.thumbnailURL)
+        let lat = number(.latitude), lon = number(.longitude)
+        if let lat, let lon, abs(lat) > 90, abs(lat) <= 180, abs(lon) <= 90 {
+            latitude = lon; longitude = lat
+        } else {
+            latitude = lat.flatMap { abs($0) <= 90 ? $0 : nil }
+            longitude = lon.flatMap { abs($0) <= 180 ? $0 : nil }
+        }
+        altitude = number(.altitude).flatMap(Self.validAltitude)
+        rating = number(.rating); rejectReason = text(.rejectReason)
         camera = text(.camera); lens = text(.lens); focal = text(.focal)
         aperture = text(.aperture); shutter = text(.shutter); iso = text(.iso)
         let explicit = text(.filmStock).trimmingCharacters(in: .whitespacesAndNewlines)
         filmStock = explicit.isEmpty ? Self.legacyFilmStock(tags) : explicit
+        let rawCategory = text(.category).trimmingCharacters(in: .whitespacesAndNewlines)
+        category = !filmStock.isEmpty || ["film", "胶片"].contains(rawCategory.lowercased()) ? "film" : rawCategory
+        // Keep raw tags for round trips. The resolved stock is indexed separately.
+        let searchableTags = tags.split(separator: ",").filter {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("film_stock:")
+        }.joined(separator: ",")
+        let aliases: String
+        frameStock = filmStock.isEmpty ? "" : Self.frameStock(for: filmStock)
+        switch frameStock {
+        case "fuji-simple-ace": aliases = "富士一次性相机 富士胶片一次性相机 FUJIFILM SIMPLE ACE 400"
+        case "fuji-c200": aliases = "Fuji C200 FujiC200"
+        case "kodak-gold-200": aliases = "Kodak Gold 200 Gold200"
+        default: aliases = ""
+        }
+        searchable = [title, location, country, camera, lens, filmStock, searchableTags, aliases].joined(separator: " ")
         shotDate = text(.shotDate); createdAt = text(.createdAt); status = text(.status)
         // Fail closed for missing visibility metadata.
         hidden = (try? c.decode(Bool.self, forKey: .hidden)) ?? true
-        likes = max(0, Int(number(.likes) ?? 0))
+        likes = max(0, number(.likes).flatMap { Int(exactly: $0) } ?? 0)
+    }
+
+    static func validAltitude(_ value: Double) -> Double? {
+        value.isFinite && Int(exactly: value.rounded()) != nil ? value : nil
     }
 
     static func legacyFilmStock(_ tags: String) -> String {
         for part in tags.split(separator: ",") {
             let value = part.trimmingCharacters(in: .whitespacesAndNewlines)
             if value.lowercased().hasPrefix("film_stock:") {
-                return String(value.dropFirst(11)).trimmingCharacters(in: .whitespacesAndNewlines)
+                let stock = String(value.dropFirst(11)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !stock.isEmpty { return stock }
             }
         }
         return ""
     }
 
     var isPublic: Bool { status == "approved" && !hidden }
-    var isFilm: Bool { ["film", "胶片"].contains(category.lowercased()) || !filmStock.isEmpty }
+    var isFilm: Bool { category == "film" }
+
+    // A refresh may replace media without changing the row ID. A like or a
+    // caption edit, on the other hand, must leave the current bitmap alone.
+    struct ImageSource: Hashable, Sendable {
+        let id: String
+        let imageURL: String
+        let thumbnailURL: String
+    }
+    struct RenderKey: Hashable, Sendable {
+        let source: ImageSource
+        // nil is digital, "" is film with a default frame. Use the decoded
+        // stock here to avoid matching frame regexes on every view update.
+        let filmStock: String?
+    }
+    var imageSource: ImageSource { ImageSource(id: id, imageURL: imageURL, thumbnailURL: thumbnailURL) }
+    struct GeographyKey: Hashable, Sendable {
+        let source: ImageSource
+        let latitude: Double?
+        let longitude: Double?
+        let altitude: Double?
+    }
+    var geographyKey: GeographyKey {
+        GeographyKey(source: imageSource, latitude: latitude, longitude: longitude, altitude: altitude)
+    }
+    var renderKey: RenderKey { RenderKey(source: imageSource, filmStock: isFilm ? filmStock : nil) }
+
     var displayTitle: String { title.isEmpty ? "无题" : title }
     var place: String { [country, location].filter { !$0.isEmpty }.joined(separator: " · ") }
     var date: String { String((shotDate.isEmpty ? createdAt : shotDate).prefix(10)) }
-    var searchable: String { [title, location, country, camera, lens, filmStock, tags].joined(separator: " ") }
     var categoryLabel: String { ["latest": "最新", "random": "随览", "nearby": "附近", "far": "远方", "film": "胶片", "胶片": "胶片", "featured": "最新", "精选": "最新"][category] ?? "未分类" }
     var badge: String {
         let first = tags.split(separator: ",").first.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
-        if first.lowercased().hasPrefix("film_stock:") { return String(first.dropFirst(11)).trimmingCharacters(in: .whitespacesAndNewlines) }
+        if first.lowercased().hasPrefix("film_stock:") { return filmStock.isEmpty ? categoryLabel : filmStock }
         return first.isEmpty || ["原创作品", "精选", "未分类"].contains(first) ? categoryLabel : first
     }
     var displayRating: Int {
@@ -95,7 +162,7 @@ struct Photo: Identifiable, Codable, Equatable, Sendable {
     }
 
     // Same getFilmFrameStock mapping as the web gallery, including legacy tags.
-    var frameStock: String {
+    private static func frameStock(for filmStock: String) -> String {
         let stock = filmStock.trimmingCharacters(in: .whitespacesAndNewlines)
         let patterns = [
             ("^fuji\\s*c200$", "fuji-c200"),

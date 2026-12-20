@@ -6,9 +6,7 @@ export const ENV_SETTING_FIELDS = [
   ['VITE_AMAP_WEB_SERVICE_KEY', '高德 Web 服务 Key'],
 ] as const
 export const DEFAULT_BRAND_TEXT = { site_title: 'CAMARTS', site_subtitle: 'PHOTOGRAPHY', admin_title: 'CAMARTS', admin_subtitle: 'ADMIN PANEL' }
-export const MAP_DISPLAY_STORAGE_KEY = 'pic4pick_miniapp_map_display'
-export const DEFAULT_MAP_DISPLAY = { satellite: false, traffic: false }
-// Mini program runtimes do not consistently provide atob or Buffer.
+// Accept base64url JWT payloads without a platform-specific decoder.
 function decodeJwtPayload(value: string): string {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
   const encoded = value.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '')

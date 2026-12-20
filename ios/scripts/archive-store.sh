@@ -11,6 +11,7 @@ output="${1:?Pass an absolute output directory}"
 mkdir -p "$output"
 [[ ! -e "$output/Pic4Pick.xcarchive" && ! -e "$output/export" ]]
 bash scripts/prepare-store.sh production "${2:-}"
+python3 scripts/check-client-config.py production Sources/Pic4Pick/Resources
 python3 - "$number" <<'PY'
 import json, plistlib, sys
 from urllib.parse import urlsplit
@@ -53,6 +54,7 @@ unzip -q "$ipa" -d "$verify_dir"
 apps=("$verify_dir"/Payload/*.app)
 [[ ${#apps[@]} -eq 1 && -d "${apps[0]}" ]]
 app="${apps[0]}"
+python3 scripts/check-client-config.py production "$app"
 codesign --verify --deep --strict "$app"
 codesign --display --verbose=4 "$app" > "$output/signature.txt" 2>&1
 grep -q '^Authority=Apple Distribution:' "$output/signature.txt"

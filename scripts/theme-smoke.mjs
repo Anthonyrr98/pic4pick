@@ -16,7 +16,10 @@ try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 980 } });
   await context.addInitScript(() => {
     sessionStorage.setItem('pic4pick_intro_seen', '1');
-    localStorage.setItem('pic4pick_env_overrides', JSON.stringify({ VITE_MAP_STYLE_PRESET: 'street' }));
+    // This fixture asserts a MapLibre panel even on machines configured for Mapbox.
+    localStorage.setItem('pic4pick_env_overrides', JSON.stringify({
+      VITE_MAP_STYLE_PRESET: 'street', VITE_MAPBOX_PUBLIC_TOKEN: 'disabled',
+    }));
   });
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));

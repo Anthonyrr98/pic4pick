@@ -37,7 +37,7 @@ actor ImageCache {
     private let artwork = NSCache<NSString, UIImage>()
     private let pendingImages = SharedImageRequests<ImageRequest, UIImage>()
     private var developmentHistory = FilmDevelopmentHistory()
-    private var disk = DiskImageCache()
+    private let disk = ImageDiskStore()
     private let downloads = ImageDownload()
     private let pendingDownloads = SharedImageRequests<URL, Data>()
     private let backdrops = NSCache<NSURL, UIImage>()
@@ -106,11 +106,13 @@ actor ImageCache {
         try Task.checkCancellation()
         let diskKey = SHA256.hash(data: Data(url.absoluteString.utf8))
             .map { String(format: "%02x", $0) }.joined()
-        if let data = disk.data(forKey: diskKey, maxBytes: ImageDownload.maximumBytes),
+        let cached = await disk.data(forKey: diskKey, maxBytes: ImageDownload.maximumBytes)
+        try Task.checkCancellation()
+        if let data = cached,
            ImageDownload.validSource(data) != nil { return data }
         let (data, canStore) = try await downloads.fetch(url)
         try Task.checkCancellation()
-        if canStore { disk.store(data, forKey: diskKey) }
+        if canStore { disk.enqueue(data, forKey: diskKey) }
         return data
     }
 
@@ -175,7 +177,7 @@ actor ImageCache {
         guard photo.isFilm else { return image }
         let cacheKey = "\(key)|\(photo.frameStock)|\(image.size.width)" as NSString
         if let value = framed.object(forKey: cacheKey) { return value }
-        let portrait = image.size.height >= image.size.width
+        let portrait = image.size.height > image.size.width
         let stock = photo.frameStock
         let name = stock.isEmpty ? (portrait ? "135-portrait" : "135-landscape") : stock
         guard let artwork = bundledArtwork(name), let cg = artwork.cgImage else { return image }
@@ -244,11 +246,21 @@ struct PhotoImage: View {
     var detail = false
     // Nil for images outside the pager.
     var isSelectedPage: Bool? = nil
-    var developmentID: UUID? = nil
+    var development: FilmDevelopment = .none
     var cardFill = false
     var panelInteraction: PhotoPanelInteraction? = nil
     var transition: PhotoPreviewSession? = nil
     var sourceToken: UUID? = nil
+
+    var body: some View {
+        // Reset thumbnail, full image, failure and negative together on a
+        // media edit. Keep the surrounding tile and its transition token.
+        PhotoImageContent(request: self).id(photo.renderKey)
+    }
+}
+
+private struct PhotoImageContent: View {
+    let request: PhotoImage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.photoSourceScope) private var sourceScope
     @Environment(\.galleryAppearance) private var appearance
@@ -258,23 +270,44 @@ struct PhotoImage: View {
     @State private var retry = 0
     @State private var negative: UIImage?
     @State private var generation = UUID()
-    private var preparesDevelopment: Bool { !reduceMotion && developmentID != nil }
 
     var body: some View {
+        let photo = request.photo
+        let detail = request.detail
+        let cardFill = request.cardFill
+        let transition = request.transition
+        let seed = transition.flatMap { $0.selection.renderKey == photo.renderKey ? $0.seed(for: photo.id) : nil }
+        let preparesDevelopment = request.development.preparesNegative(reduceMotion: reduceMotion)
         Group {
-            if let image = image ?? transition?.seed(for: photo.id) ?? pagingPreview {
-                if detail { ZoomImage(image: image, panelInteraction: panelInteraction, transition: transition, photoID: photo.id) }
-                else if preparesDevelopment, let negative {
+            if let image = image ?? seed ?? pagingPreview {
+                if detail {
+                    ZoomImage(image: image, panelInteraction: request.panelInteraction, transition: transition, photoID: photo.id)
+                        .overlay(alignment: .bottom) {
+                            if request.isSelectedPage == true && self.image == nil {
+                                if failed {
+                                    Button { retry += 1 } label: {
+                                        Label("高清图加载失败，点按重试", systemImage: "arrow.clockwise")
+                                            .font(.caption).padding(.horizontal, 14).frame(minHeight: 44)
+                                            .background(.regularMaterial, in: Capsule())
+                                    }
+                                    .buttonStyle(.plain).accessibilityIdentifier("retryDetailImage")
+                                } else if retry > 0 {
+                                    ProgressView("正在重试…").font(.caption).padding(10)
+                                        .background(.regularMaterial, in: Capsule()).allowsHitTesting(false)
+                                }
+                            }
+                        }
+                } else if preparesDevelopment, let negative {
                     let renderGeneration = generation
-                    let content = DevelopingFilmImage(negative: negative, framed: image, photo: photo, session: developmentID) {
+                    let content = DevelopingFilmImage(negative: negative, framed: image, photo: photo, session: request.development.session) {
                         if generation == renderGeneration { self.negative = nil }
                     }
-                    if let sourceToken {
+                    if let sourceToken = request.sourceToken {
                         PhotoDevelopingTransitionThumbnail(image: image, id: photo.id, token: sourceToken, scope: sourceScope,
                             content: content)
                             .aspectRatio(image.size, contentMode: .fit)
                     } else { content }
-                } else if let sourceToken {
+                } else if let sourceToken = request.sourceToken {
                     if cardFill {
                         PhotoTransitionThumbnail(image: image, id: photo.id, token: sourceToken, scope: sourceScope,
                             fill: !photo.isFilm, corner: appearance.radius)
@@ -292,11 +325,11 @@ struct PhotoImage: View {
                     }
                 } else { Image(uiImage: image).resizable().scaledToFit() }
             } else if failed {
-                if cardFill {
+                if cardFill || request.sourceToken != nil {
                     // The enclosing card opens the viewer, where loading can be retried.
                     // Do not nest a retry button inside the card's open-photo button.
                     Label("图片暂不可用", systemImage: "photo").font(.caption).foregroundStyle(.white.opacity(0.7))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(maxWidth: .infinity, minHeight: cardFill ? 0 : 160, maxHeight: .infinity)
                 } else {
                     Button { retry += 1 } label: {
                         Label("点按重新加载", systemImage: "arrow.clockwise").font(.caption).frame(maxWidth: .infinity, minHeight: 160)
@@ -306,13 +339,12 @@ struct PhotoImage: View {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 180)
             }
         }
-        .task(id: isSelectedPage == nil ? nil : "\(photo.id)-\(retry)") {
-            guard isSelectedPage != nil, image == nil, pagingPreview == nil,
-                  transition?.seed(for: photo.id) == nil else { return }
+        .task(id: request.isSelectedPage == nil ? nil : retry) {
+            guard request.isSelectedPage != nil, image == nil, pagingPreview == nil, seed == nil else { return }
             await transition?.waitUntilPresented()
             for candidate in GalleryCatalogEngine.media(photo, detail: false).candidates {
                 guard !Task.isCancelled, transition?.phase != .finished, image == nil else { return }
-                guard let url = config?.mediaURL(candidate),
+                guard let url = request.config?.mediaURL(candidate),
                       let thumbnail = try? await ImageCache.shared.load(url, size: ImageCache.thumbnailMaxPixels),
                       !Task.isCancelled else { continue }
                 let framed = await ImageCache.shared.withFrame(thumbnail, photo: photo, key: url.absoluteString)
@@ -321,8 +353,10 @@ struct PhotoImage: View {
                 return
             }
         }
-        .task(id: "\(photo.id)-\(detail)-\(retry)-\(preparesDevelopment)-\(isSelectedPage == false)") {
-            guard isSelectedPage != false else { return }
+        // Committing a swipe starts the mounted negative's dissolve. Keep
+        // the load alive across preview -> active, even on a cold cache.
+        .task(id: "\(detail)-\(retry)-\(preparesDevelopment)-\(request.isSelectedPage == false)") {
+            guard request.isSelectedPage != false else { return }
             if detail, let transition {
                 // Keep the paging views mounted, but defer their image work until the opening handoff.
                 await transition.waitUntilPresented()
@@ -333,7 +367,7 @@ struct PhotoImage: View {
             negative = nil
             let candidates = GalleryCatalogEngine.media(photo, detail: detail).candidates
             for candidate in candidates {
-                guard !Task.isCancelled, let url = config?.mediaURL(candidate) else { continue }
+                guard !Task.isCancelled, let url = request.config?.mediaURL(candidate) else { continue }
                 do {
                     let loaded = try await ImageCache.shared.load(url, size: detail ? 2500 : ImageCache.thumbnailMaxPixels)
                     guard !Task.isCancelled else { return }
@@ -341,20 +375,24 @@ struct PhotoImage: View {
                     guard !Task.isCancelled else { return }
                     let preparedNegative: UIImage?
                     if preparesDevelopment {
-                        preparedNegative = await ImageCache.shared.filmNegative(loaded, photoID: photo.id, session: developmentID)
+                        preparedNegative = await ImageCache.shared.filmNegative(loaded, photoID: photo.id, session: request.development.session)
                     } else { preparedNegative = nil }
-                    // The session wakes this task when the source bitmap can be replaced.
+                    // Keep an existing endpoint stable through gestures. If a media
+                    // edit left no thumbnail, let the full image supply the panel.
                     while let transition, !transition.isStable {
+                        if transition.phase == .visible, transition.currentID == photo.id,
+                           transition.panelProgress > 0, image == nil, seed == nil, pagingPreview == nil { break }
                         guard await transition.waitUntilStable() else { return }
                     }
                     guard !Task.isCancelled else { return }
                     negative = preparedNegative
                     image = framed
+                    if request.sourceToken != nil { GalleryMetrics.thumbnailReady() }
                     pagingPreview = nil
                     return
                 } catch { if Task.isCancelled { return } }
             }
-            failed = true
+            if !Task.isCancelled { failed = true }
         }
     }
 }
@@ -406,7 +444,7 @@ struct ZoomImage: UIViewRepresentable {
     var transition: PhotoPreviewSession? = nil
     var photoID: String = ""
     func makeCoordinator() -> Coordinator { Coordinator() }
-    func makeUIView(context: Context) -> UIScrollView {
+    func makeUIView(context: Context) -> PhotoScrollView {
         let scroll = PhotoScrollView()
         scroll.delegate = context.coordinator
         scroll.minimumZoomScale = 1; scroll.maximumZoomScale = 4
@@ -423,7 +461,7 @@ struct ZoomImage: UIViewRepresentable {
         tap.numberOfTapsRequired = 2; scroll.addGestureRecognizer(tap)
         return scroll
     }
-    func updateUIView(_ scroll: UIScrollView, context: Context) {
+    func updateUIView(_ scroll: PhotoScrollView, context: Context) {
         let coordinator = context.coordinator
         let view = coordinator.imageView
         coordinator.panelDriver?.interaction = panelInteraction
@@ -440,7 +478,8 @@ struct ZoomImage: UIViewRepresentable {
         coordinator.photoID = photoID
         transition?.register(id: photoID, imageView: view, scroll: scroll)
     }
-    static func dismantleUIView(_ view: UIScrollView, coordinator: Coordinator) {
+    static func dismantleUIView(_ view: PhotoScrollView, coordinator: Coordinator) {
+        view.onPanelLayout = nil
         coordinator.panelDriver?.detach()
         coordinator.transition?.unregister(id: coordinator.photoID, imageView: coordinator.imageView)
     }
@@ -482,11 +521,20 @@ final class PhotoZoomBitmapView: UIView {
 @MainActor
 final class PhotoScrollView: UIScrollView {
     weak var photoView: PhotoZoomBitmapView?
+    var onPanelLayout: (() -> Void)?
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, onPanelLayout != nil { setNeedsLayout() }
+    }
     override func layoutSubviews() {
         super.layoutSubviews()
         if zoomScale == 1 {
             photoView?.frame = CGRect(origin: .zero, size: bounds.size)
             if contentSize != bounds.size { contentSize = bounds.size }
+        }
+        if let ready = onPanelLayout, window != nil, bounds.width > 1, bounds.height > 1 {
+            onPanelLayout = nil
+            ready()
         }
     }
 }

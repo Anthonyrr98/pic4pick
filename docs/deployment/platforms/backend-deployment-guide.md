@@ -33,7 +33,7 @@ Render 配置见根目录 `render.yaml`：rootDir 为 server，构建 npm ci，�
 3. 后端保留原图并生成高清预览；客户端延续稳定 ID 和提交重试。
 4. 照片元数据通过 `/api/admin/photos` 等受保护接口提交。清理任务保护仍被其他作品引用的资源，不能通过“简化上传”取消这些保障。
 
-当前 Web 和小程序均使用受保护的 OSS 上传。旧 Supabase Edge 签名直传已被 Web 客户端显式拒绝，不能将旧直传指南当作当前部署步骤。仓库保留函数源码，不代表本次已下线远程函数。
+Web 客户端使用受保护的 OSS 上传，并禁用了旧 Supabase Edge 签名直传。旧函数源码供查阅，远程函数的状态以部署环境为准。
 
 照片字段唯一清单位于 server/photoFields.js，共享层仅转导出该纯 JS 模块；server 独立部署不依赖仓库外的 packages 目录。
 

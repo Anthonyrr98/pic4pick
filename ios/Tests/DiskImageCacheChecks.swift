@@ -2,7 +2,7 @@ import Foundation
 
 @main
 struct DiskImageCacheChecks {
-    static func main() throws {
+    static func main() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let start = Date(timeIntervalSince1970: 1_800_000_000)
@@ -11,7 +11,7 @@ struct DiskImageCacheChecks {
         let second = Data(repeating: 2, count: 400)
         precondition(cache.data(forKey: "a", now: start) == nil)
         cache.store(first, forKey: "a", now: start)
-        let reopened = DiskImageCache(directory: root, capacity: 1100, maxAge: 100)
+        var reopened = DiskImageCache(directory: root, capacity: 1100, maxAge: 100)
         precondition(reopened.data(forKey: "a", now: start) == first, "Cache must survive a new instance")
         cache.store(second, forKey: "b", now: start.addingTimeInterval(1))
         precondition(cache.data(forKey: "a", now: start.addingTimeInterval(2)) == first)
@@ -34,6 +34,33 @@ struct DiskImageCacheChecks {
         var unavailable = DiskImageCache(directory: blocked)
         unavailable.store(first, forKey: "f", now: start)
         precondition(unavailable.data(forKey: "f", now: start) == nil)
-        print("Disk image cache checks passed: persistence, LRU capacity, expiry, corruption, invalid paths and unavailable storage.")
+
+        let disk = root.appendingPathComponent("indexed", isDirectory: true)
+        var old = DiskImageCache(directory: disk, capacity: 1100, maxAge: 100)
+        old.store(first, forKey: "a", now: start)
+        old.store(second, forKey: "b", now: start.addingTimeInterval(1))
+        var fresh = DiskImageCache(directory: disk, capacity: 1100, maxAge: 100)
+        fresh.store(first, forKey: "c", now: start.addingTimeInterval(2))
+        precondition(fresh.data(forKey: "a", now: start.addingTimeInterval(3)) == nil, "Cold index includes existing files")
+        fresh.store(second, forKey: "c", now: start.addingTimeInterval(4))
+        precondition(fresh.data(forKey: "b", now: start.addingTimeInterval(5)) == second, "Replacing a key must not count it twice")
+        fresh.store(first, forKey: "d", now: start.addingTimeInterval(6))
+        precondition(fresh.data(forKey: "c", now: start.addingTimeInterval(7)) == nil, "An indexed read updates recency")
+        fresh.store(second, forKey: "e", now: start.addingTimeInterval(102))
+        precondition(!FileManager.default.fileExists(atPath: disk.appendingPathComponent("b.image").path),
+                     "Expired entries must be purged even if the cache is not full")
+        precondition(fresh.data(forKey: "d", now: start.addingTimeInterval(103)) == first)
+        try FileManager.default.removeItem(at: disk)
+        fresh.store(first, forKey: "f", now: start.addingTimeInterval(104))
+        precondition(fresh.data(forKey: "f", now: start.addingTimeInterval(105)) == first, "Rebuild after an OS purge")
+
+        let store = ImageDiskStore(cache: DiskImageCache(directory: root.appendingPathComponent("fifo")))
+        store.enqueue(first, forKey: "a")
+        store.enqueue(second, forKey: "a")
+        let queued = await store.data(forKey: "a", maxBytes: 400)
+        precondition(queued == second, "Readers must observe the latest queued write")
+        let oversized = await store.data(forKey: "a", maxBytes: 399)
+        precondition(oversized == nil)
+        print("Disk image cache checks passed: queued writes, incremental LRU, lifetime, storage purge, corruption and invalid paths.")
     }
 }

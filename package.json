@@ -15,6 +15,8 @@
     "test:ui": "node scripts/ui-smoke.mjs",
     "test:photo-details": "node scripts/photo-details-smoke.mjs",
     "test:motion": "node scripts/motion-smoke.mjs",
+    "test:lightbox-continuity": "node scripts/lightbox-continuity-smoke.mjs",
+    "test:mobile-gestures": "node scripts/mobile-gestures-smoke.mjs && node scripts/curation-drag-smoke.mjs",
     "test:discovery-motion": "node scripts/discovery-motion-smoke.mjs",
     "test:motion-refinement": "node scripts/motion-refinement-smoke.mjs",
     "test:motion-performance": "node scripts/motion-performance.mjs",

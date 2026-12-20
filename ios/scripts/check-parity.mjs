@@ -36,6 +36,10 @@ const summary = JSON.parse(context.Pic4PickShared.details(fixtures[0]));
 assert.equal(summary.badge, '最新'); assert.ok(summary.shot.dateText.includes('2025'));
 const media = JSON.parse(context.Pic4PickShared.media({ ...fixtures[0], image_url: 'https://example.oss-cn-beijing.aliyuncs.com/ore/2026/photo.jpg', thumbnail_url: '' }, true));
 assert.ok(media.original.includes('/origin/2026/photo.jpg')); assert.ok(media.candidates.length > 1);
+const pair = { image_url: 'https://example.oss-cn-beijing.aliyuncs.com/origin/full.jpg',
+  thumbnail_url: 'https://example.oss-cn-beijing.aliyuncs.com/ore/thumb.jpg' };
+assert.ok(JSON.parse(context.Pic4PickShared.media(pair, false)).candidates.some(url => url.includes('thumb.jpg')));
+assert.ok(JSON.parse(context.Pic4PickShared.media(pair, true)).candidates.every(url => !url.includes('thumb.jpg')));
 for (const { image_url, thumbnail_url, ...fields } of [...fixtures, ...live]) {
   for (const detail of [false, true]) {
     assert.equal(context.Pic4PickShared.media({ image_url, thumbnail_url }, detail),

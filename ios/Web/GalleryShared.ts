@@ -25,7 +25,9 @@ export function details(row: unknown) {
 export function media(row: unknown, detail: boolean) {
   const photo = mapSupabaseRowToGalleryPhoto(row);
   const options = { width: detail ? 2000 : 900, quality: detail ? 92 : 90, preferOriginal: detail };
+  // Do not report a resized copy of the thumbnail as a successful detail load.
+  const fallbackSource = detail ? { image: getOriginalMediaUrl(photo) } : photo;
   return JSON.stringify({ original: getOriginalMediaUrl(photo), candidates: [...new Set([
-    getPreviewMediaUrl(photo, options), ...getPreviewMediaFallbackUrls(photo, [options, { width: detail ? 1080 : 720, quality: 88, format: false }]), getOriginalMediaUrl(photo),
+    getPreviewMediaUrl(photo, options), ...getPreviewMediaFallbackUrls(fallbackSource, [options, { width: detail ? 1080 : 720, quality: 88, format: false }]), getOriginalMediaUrl(photo),
   ].filter(Boolean))] });
 }

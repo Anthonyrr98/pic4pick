@@ -13,7 +13,7 @@ struct PhotoMetadataView: View {
     var scrollSpaceID: UUID?
     let scrollViewport: Double
     let onVisibleSectionChange: (PhotoInfoSection) -> Void
-    @StateObject private var geography: PhotoGeography
+    @ObservedObject private var geography: PhotoGeography
     @EnvironmentObject private var store: GalleryStore
     @Environment(\.galleryAppearance) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -22,7 +22,7 @@ struct PhotoMetadataView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var mapFailed = false
     @State private var mapMounted = false
-    init(photo: Photo, section: PhotoInfoSection = .parameters, embedded: Bool = false, immersive: Bool = false,
+    init(photo: Photo, geography: PhotoGeography, section: PhotoInfoSection = .parameters, embedded: Bool = false, immersive: Bool = false,
         active: Bool = true, mapActive: Bool? = nil, prewarmMap: Bool = false, scrollSpaceID: UUID? = nil,
         scrollViewport: Double = 0, onVisibleSectionChange: @escaping (PhotoInfoSection) -> Void = { _ in }) {
         self.photo = photo; self.section = section; self.embedded = embedded; self.immersive = immersive
@@ -33,7 +33,7 @@ struct PhotoMetadataView: View {
         self.scrollViewport = scrollViewport
         self.onVisibleSectionChange = onVisibleSectionChange
         _mapMounted = State(initialValue: immersive && WebsiteMap.hasCachedPhotoMap(id: photo.id))
-        _geography = StateObject(wrappedValue: PhotoGeography(photo: photo))
+        self.geography = geography
     }
     private var shot: GalleryPhotoSummary.Shot? { store.catalog.summaries[photo.id]?.shot }
     private var solidCards: Bool { reduceTransparency || contrast == .increased }
@@ -110,9 +110,8 @@ struct PhotoMetadataView: View {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible())], spacing: immersive ? 18 : 12) {
                 card("纬度", PhotoCoordinate.dms(point.latitude, latitude: true), String(format: "%.6f", point.latitude))
                 card("经度", PhotoCoordinate.dms(point.longitude, latitude: false), String(format: "%.6f", point.longitude))
-                card("海拔高度", geography.altitude.map { "\(Int($0.rounded())) m" } ?? "未知", geography.altitudeSource)
-                let target = point.gps ? (latitude: point.latitude, longitude: point.longitude)
-                    : PhotoBearing.gpsFromAMap(latitude: point.latitude, longitude: point.longitude)
+                card("海拔高度", geography.altitude.flatMap { Int(exactly: $0.rounded()) }.map { "\($0) m" } ?? "未知", geography.altitudeSource)
+                let target = point.gpsPoint
                 let targetLocation = CLLocation(latitude: target.latitude, longitude: target.longitude)
                 // Older records mix EXIF and map-picked coordinates. Treat their
                 // datum offset as uncertainty when EXIF cannot confirm the point.

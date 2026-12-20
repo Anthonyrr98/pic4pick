@@ -1,6 +1,37 @@
 import Foundation
 import ImageIO
 
+// Prefix reads may stop at the budget even if the server ignores Range.
+// Complete resources must also reject an oversized stream without Content-Length.
+enum BoundedDownload {
+    static func read(_ request: URLRequest, session: URLSession, limit: Int, prefixOnly: Bool = false,
+                     validate: @Sendable (HTTPURLResponse) throws -> Void) async throws -> (Data, HTTPURLResponse) {
+        try Task.checkCancellation()
+        let (bytes, response) = try await session.bytes(for: request)
+        let task = bytes.task
+        defer { task.cancel() }
+        guard let http = response as? HTTPURLResponse, http.url?.scheme == "https" else {
+            throw ClientError.message("图片响应无效")
+        }
+        try validate(http)
+        guard prefixOnly || http.expectedContentLength <= limit else { throw ClientError.message("图片超过大小限制") }
+        let data = try await withTaskCancellationHandler {
+            var data = Data()
+            if http.expectedContentLength > 0 { data.reserveCapacity(min(limit, Int(http.expectedContentLength))) }
+            for try await byte in bytes {
+                guard data.count < limit else { throw ClientError.message("图片超过大小限制") }
+                data.append(byte)
+                if prefixOnly && data.count == limit { break }
+            }
+            return data
+        } onCancel: {
+            task.cancel()
+        }
+        try Task.checkCancellation()
+        return (data, http)
+    }
+}
+
 actor ImageDownload {
     static let maximumBytes = 24 * 1024 * 1024
     private let session: URLSession
@@ -20,25 +51,12 @@ actor ImageDownload {
             else { waiting.removeFirst().continuation.resume(returning: true) }
         }
         try Task.checkCancellation()
-        let (bytes, response) = try await session.bytes(for: URLRequest(url: url, timeoutInterval: 30))
-        defer { bytes.task.cancel() }
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
-              http.url?.scheme == "https",
-              http.expectedContentLength <= byteLimit,
-              http.mimeType.map({ $0.hasPrefix("image/") || $0 == "application/octet-stream" }) ?? true else {
-            throw ClientError.message("图片响应无效或超过大小限制")
-        }
-        let task = bytes.task
-        let data = try await withTaskCancellationHandler {
-            var data = Data()
-            if http.expectedContentLength > 0 { data.reserveCapacity(Int(http.expectedContentLength)) }
-            for try await byte in bytes {
-                guard data.count < byteLimit else { throw ClientError.message("图片超过大小限制") }
-                data.append(byte)
+        let request = URLRequest(url: url, timeoutInterval: 30)
+        let (data, http) = try await BoundedDownload.read(request, session: session, limit: byteLimit) { http in
+            guard (200..<300).contains(http.statusCode),
+                  http.mimeType.map({ $0.hasPrefix("image/") || $0 == "application/octet-stream" }) ?? true else {
+                throw ClientError.message("图片响应无效或超过大小限制")
             }
-            return data
-        } onCancel: {
-            task.cancel()
         }
         try Task.checkCancellation()
         guard Self.validSource(data) != nil else { throw ClientError.message("图片格式或像素尺寸不受支持") }

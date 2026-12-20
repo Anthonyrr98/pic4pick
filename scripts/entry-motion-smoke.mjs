@@ -46,9 +46,24 @@ try {
   await fixture.goto(`${baseUrl}/__entry-test__`);
   await fixture.locator('.photo-card').first().waitFor();
   assert.equal(await fixture.locator('.photo-card').first().evaluate(el=>el.style.opacity),'','Intro readiness gates gallery entry');
-  await fixture.evaluate(()=>window.entry.setReady(true));
+  await fixture.evaluate(()=>{
+    const row = [...document.querySelectorAll('.photo-card')].filter(card =>
+      card.offsetTop === document.querySelector('.photo-card').offsetTop);
+    window.firstRow = [];
+    const observer = new MutationObserver(()=>{
+      if (row[0].style.opacity === '') { observer.disconnect(); return; }
+      window.firstRow.push(row.map(card => card.style.opacity));
+    });
+    observer.observe(row[0], { attributes: true, attributeFilter: ['style'] });
+    window.entry.setReady(true);
+  });
   await fixture.waitForFunction(()=>[...document.querySelectorAll('.photo-card')].some(el=>el.style.opacity!==''));
   await fixture.waitForFunction(()=>[...document.querySelectorAll('.photo-card')].every(el=>el.style.opacity===''));
+  const frames = await fixture.evaluate(()=>window.firstRow);
+  assert.ok(frames.length > 0 && frames.every(row => row.length > 1 && new Set(row).size === 1),
+    'Photos in the same row enter together');
+  assert.ok(await fixture.locator('.photo-card').evaluateAll(cards => cards.every(card => !card.style.translate)),
+    'Entry leaves the card free for hover and layout changes');
   const existingVisible = async () => assert.ok(await fixture.locator('.photo-card').evaluateAll(cards=>cards
     .filter(card=>card.dataset.photoId!=='new'&&card.dataset.photoId!=='hidden').every(card=>card.style.opacity==='')),
     'Existing cards must stay visible through data and source changes');
@@ -60,7 +75,11 @@ try {
   await fixture.evaluate(()=>window.entry.append('new'));
   await fixture.waitForFunction(()=>document.querySelector('[data-photo-id="new"]')?.style.opacity!=='');
   await existingVisible();
-  await fixture.waitForFunction(()=>document.querySelector('[data-photo-id="new"]').style.opacity==='');
+  await fixture.locator('[data-photo-id="new"]').evaluate(card=>{
+    if (card.style.translate) throw new Error('An appended card must not shift');
+    card.dispatchEvent(new PointerEvent('pointerdown', {bubbles:true, pointerType:'touch'}));
+    if (card.style.opacity) throw new Error('Pointer input must finish entry immediately');
+  });
   await fixture.evaluate(()=>window.entry.setActive(false));
   await fixture.evaluate(()=>window.entry.append('hidden'));
   await fixture.evaluate(()=>new Promise(requestAnimationFrame));
@@ -107,8 +126,21 @@ try {
     await initial.page.waitForTimeout(1150);
     assert.equal(await initial.page.locator('.app-loading-screen').count(),1,'Initial loading never stacks two screens');
     assert.equal(await initial.page.locator('.app-intro').evaluate(el=>getComputedStyle(el).opacity),'1','Intro waits for the lazy page instead of revealing a blank route');
+    await initial.page.evaluate(()=>{
+      const cover = document.querySelector('.app-intro');
+      const observer = new MutationObserver(()=>{
+        const header = document.querySelector('.app-header');
+        if (cover.isConnected && header?.style.opacity) {
+          window.overlap = true;
+          observer.disconnect();
+        }
+      });
+      observer.observe(document.body, {subtree:true, attributes:true, attributeFilter:['style']});
+    });
     releaseRoute();
     await initial.page.locator('.app-intro').waitFor({state:'detached'});
+    assert.equal(await initial.page.evaluate(()=>window.overlap),true,
+      'The header starts entering under the cover, without a second fade from zero');
     await initial.page.locator('.photo-card').first().waitFor();
     await initial.page.waitForFunction(()=>document.querySelector('.app-header').style.opacity==='');
     await initial.page.reload({waitUntil:'networkidle'});

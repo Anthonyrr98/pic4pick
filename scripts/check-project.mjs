@@ -5,15 +5,10 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const unitFiles = ['server', 'scripts'].flatMap(directory => readdirSync(new URL(`../${directory}/`, import.meta.url))
   .filter(name => /\.test\.(?:js|mjs)$/.test(name)).map(name => `${directory}/${name}`));
-const miniTests = readdirSync(new URL('../miniapp/tests/', import.meta.url))
-  .filter(name => name.endsWith('.test.ts')).map(name => `tests/${name}`);
 const checks = [
   ['Web/shared/server/scripts lint', '.', ['node_modules/eslint/bin/eslint.js', '.']],
   ['Web typecheck', '.', ['node_modules/typescript/bin/tsc', '--noEmit', '--incremental', 'false']],
   ['Web/server unit tests', '.', ['--test', '--test-reporter=dot', ...unitFiles]],
-  ['Miniapp lint', 'miniapp', ['node_modules/eslint/bin/eslint.js', 'src', 'config', 'tests']],
-  ['Miniapp/shared typecheck', 'miniapp', ['node_modules/typescript/bin/tsc', '--noEmit']],
-  ['Miniapp unit tests', 'miniapp', ['node_modules/tsx/dist/cli.mjs', '--test', '--test-reporter=dot', ...miniTests]],
 ];
 
 for (const [label, directory, args] of checks) {

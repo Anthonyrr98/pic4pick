@@ -40,7 +40,6 @@ Pic4Pick 是 **Light of Anthony** 的摄影档案。网页图库和 iPhone App *
 | --- | --- |
 | 网页 | React 19、Vite 7、JavaScript / TypeScript、React Router、GSAP |
 | iOS | SwiftUI、UIKit、Metal、Core Motion |
-| 微信小程序 | Taro 4.3、React 18、TypeScript |
 | 地图 | Mapbox GL JS、MapLibre GL JS、高德地图 Web API、微信原生地图 |
 | 图片元数据 | exifr |
 | 数据库 | Supabase Postgres、PostgREST、RLS |
@@ -68,7 +67,7 @@ Browser
 Owner's GPU worker → Supabase job queue → SharpDepth + UniDepth → private OSS
 ```
 
-网页、iPhone 和微信小程序使用 Supabase publishable 或 anon key 读取已审核且未隐藏的作品。
+网页和 iPhone 使用 Supabase publishable 或 anon key 读取已审核且未隐藏的作品。
 Render API 负责点赞、管理写操作、上传和签发景深链接。Supabase 服务角色密钥与阿里云 OSS 凭据由后端持有。
 
 ## 目录结构
@@ -78,7 +77,6 @@ Render API 负责点赞、管理写操作、上传和签发景深链接。Supaba
 ├─ .github/workflows/       # Pages / OSS 部署与 Supabase 定时访问
 ├─ docs/                    # 项目文档与 README 封面
 ├─ ios/                     # SwiftUI 原生客户端
-├─ miniapp/                 # 微信小程序客户端
 ├─ packages/shared/         # 共享的照片与地图逻辑
 ├─ public/                  # 静态资源、站点图标与社交分享图片
 ├─ scripts/                 # 回归检查、OSS 发布脚本与 GPU worker
@@ -271,12 +269,6 @@ npx supabase db advisors --linked --type performance
 
 真机测试包采用开发签名。每台需要安装 IPA 的 iPhone 都必须包含在描述文件内。构建指南涵盖 WSL 与 xtool 真机安装，以及在 macOS 上归档并准备 App Store Connect 分发的流程。[iOS 构建与安装指南](./ios/README.md)
 
-## 微信小程序（开发中）
-
-小程序复用 `packages/shared/` 中的照片和地图逻辑。已在模拟器验证公开图库、照片详情、原生地图发现和空间场景。真机测试、认证后的管理与上传流程、生产域名配置仍待完成。[微信小程序指南](./miniapp/README.md)
-
-后端提供兼容微信的 `POST /api/photos/:id/likes` 和 `POST /api/admin/photos/:id/update`，网页继续使用 PATCH 接口。
-
 ## 可用命令
 
 ### 前端
@@ -315,7 +307,7 @@ npx supabase db advisors --linked --type performance
 
 首次使用 Playwright 时运行 `npx playwright install chromium` 安装 Chromium。浏览器回归前，先在另一个终端启动 `npm run dev`；默认访问 `http://127.0.0.1:5173`，可用 `UI_BASE_URL` 覆盖。基础 UI 回归需要图库中有可见照片。空间 UI 测试使用受控预计算结果，不验证真实 GPU 推理。
 
-在根目录、`server/` 和 `miniapp/` 安装依赖后，可以运行 `npm run check` 做全仓库检查。
+在根目录和 `server/` 安装依赖后，可以运行 `npm run check` 做全仓库检查。
 
 按需运行浏览器回归和依赖检查。
 
@@ -376,7 +368,6 @@ Render 使用 `/api/health` 进行健康检查，并在 `main` 更新后自动�
 | 文档 | 内容 |
 | --- | --- |
 | [iPhone App](./ios/README.md) | 原生图库、构建、安装与发布 |
-| [微信小程序](./miniapp/README.md) | 本地开发、模拟器与平台配置 |
 | [全局主题](./docs/global-themes.md) | 纸白画廊、暖调胶片、偏好保存与动效 |
 | [空间场景](./docs/spatial-scenes.md) | GPU 队列、私有景深存储、签名链接与模型环境 |
 | [阿里云前端部署](./docs/aliyun-frontend-deployment.md) | OSS + CDN 配置、发布与回退 |

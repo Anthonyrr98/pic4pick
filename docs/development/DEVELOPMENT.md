@@ -2,9 +2,9 @@
 
 本文档说明如何搭建开发环境、项目结构、代码规范和开发流程。
 
-当前图库、地图和共享层入口分别见 `docs/engineering/gallery-modularization.md`、`docs/engineering/map-refactor-guide.md`；统一验证运行 `npm run check`，包含 Web/小程序类型、lint、单测和 Web 内存构建。小程序完整构建在 miniapp 运行 `npm run build:weapp`。
+图库、地图和共享层入口见 `docs/engineering/gallery-modularization.md` 与 `docs/engineering/map-refactor-guide.md`。运行 `npm run check` 可执行静态检查、Web 类型检查、Web 与后端单元测试以及 Web 内存构建。
 
-首次检查前分别安装根目录、server、miniapp 的锁定依赖：`npm ci`、`npm --prefix server ci`、`npm --prefix miniapp ci`。质量 workflow 使用 Node 22，执行相同检查和小程序构建，不依赖线上凭据，也不执行部署。
+首次检查前运行 `npm ci` 和 `npm --prefix server ci`，安装根目录和 `server/` 的锁定依赖。GitHub Actions 使用 Node 22 执行同一套检查。
 
 ## 📋 目录
 

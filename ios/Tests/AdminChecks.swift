@@ -22,7 +22,16 @@ struct AdminChecks {
         payload = try draft.payload(); precondition(payload["latitude"] == .number(30.25))
         draft.latitude = "91"; expectFailure { _ = try draft.payload() }
         draft.latitude = "nan"; expectFailure { _ = try draft.payload() }
-        draft.latitude = ""; draft.rating = "6"; expectFailure { _ = try draft.payload() }
+        draft.latitude = ""
+        for score in [0, 7, 10] {
+            draft.rating = String(score)
+            payload = try draft.payload()
+            precondition(payload["rating"] == .number(Double(score)))
+        }
+        for invalid in ["-1", "7.5", "11"] {
+            draft.rating = invalid
+            expectFailure { _ = try draft.payload() }
+        }
         draft.rating = ""; draft.shotDate = "2026-02-30"; expectFailure { _ = try draft.payload() }
         precondition(ReviewStatus.approved.patch()["reject_reason"] == .null)
         precondition(ReviewStatus.rejected.patch(reason: "  原因 ")["reject_reason"] == .string("原因"))

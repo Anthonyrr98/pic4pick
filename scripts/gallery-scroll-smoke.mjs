@@ -129,7 +129,7 @@ try {
       const image = frame.locator('img');
       assert.equal(await image.evaluate(img => getComputedStyle(img).objectFit), 'contain');
       for (const edge of await frame.locator('svg image').all()) {
-        assert.equal(await edge.getAttribute('href'), '/film-frames/' + expected[i] + '.png');
+        assert.equal(await edge.getAttribute('href'), '/film-frames/' + expected[i] + '.webp');
       }
     }
     await page.emulateMedia({ reducedMotion: 'reduce' });

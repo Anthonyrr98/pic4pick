@@ -19,6 +19,7 @@ struct Pic4PickApp: App {
                 .environmentObject(store).environmentObject(location)
                 .task(id: phase) {
                     guard phase == .active else { return }
+                    GalleryMetrics.event("Active")
                     await store.refreshOnForeground()
                     while !Task.isCancelled {
                         try? await Task.sleep(for: .seconds(60))
@@ -35,6 +36,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab = 0
     @State private var keyboardVisible = false
+    @State private var selectedCollection: DiscoveryCollection?
     @State private var hasMountedExplore = false
     @State private var hasOpenedExplore = false
     @State private var skipExplorePreload = false
@@ -45,6 +47,7 @@ struct RootView: View {
     private var navigationSelection: Binding<Int> {
         Binding(get: { selectedTab }, set: { destination in
             if destination == AppSection.explore.rawValue {
+                if selectedTab != destination { GalleryMetrics.event("ExploreSelected") }
                 hasMountedExplore = true
                 hasOpenedExplore = true
             }
@@ -57,7 +60,7 @@ struct RootView: View {
                 .modifier(AppPageLayer(active: selectedTab == AppSection.gallery.rawValue))
             Group {
                 if hasMountedExplore {
-                    ExploreView(selectedTab: $selectedTab, preloading: !hasOpenedExplore)
+                    ExploreView(selectedTab: $selectedTab, preloading: !hasOpenedExplore, selectedCollection: $selectedCollection)
                 } else { Color.clear }
             }
             .modifier(AppPageLayer(active: selectedTab == AppSection.explore.rawValue, fades: true))
@@ -77,6 +80,7 @@ struct RootView: View {
             let power = ProcessInfo.processInfo
             guard !Task.isCancelled, canPreloadExplore, !power.isLowPowerModeEnabled,
                   power.thermalState != .serious, power.thermalState != .critical else { return }
+            GalleryMetrics.event("ExplorePreload")
             hasMountedExplore = true
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
@@ -87,7 +91,20 @@ struct RootView: View {
             }
         }
         .environment(\.galleryAppearance, theme).tint(theme.accent).preferredColorScheme(theme == .dark ? .dark : .light)
-        .alert("提示", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
+        .modifier(GalleryNoticePresenter(active: selectedCollection == nil))
+    }
+}
+
+// Present the feedback on the visible sheet when a collection covers the gallery.
+struct GalleryNoticePresenter: ViewModifier {
+    @EnvironmentObject private var store: GalleryStore
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        content.alert("提示", isPresented: Binding(
+            get: { active && store.notice != nil },
+            set: { if !$0 && active { store.notice = nil } }
+        )) {
             Button("好", role: .cancel) { store.notice = nil }
         } message: { Text(store.notice ?? "") }
     }
@@ -95,12 +112,17 @@ struct RootView: View {
 
 @MainActor struct PhotoSelection: Identifiable {
     let id: String
+    let renderKey: Photo.RenderKey
     let presentationID = UUID()
+    let returnLabel: String
     let photos: [Photo]
     let source: PhotoTransitionSource.Entry?
-    init(id: String, photos: [Photo]) {
-        self.id = id; self.photos = photos
-        source = PhotoTransitionSource.shared.consume(id: id)
+    init(photo: Photo, photos: [Photo], returnLabel: String = "返回图库") {
+        self.returnLabel = returnLabel
+        id = photo.id
+        renderKey = photo.renderKey
+        self.photos = photos
+        source = PhotoTransitionSource.shared.consume(id: photo.id)
     }
 }
 
@@ -143,7 +165,7 @@ struct GalleryView: View {
                     }.accessibilityLabel(searchVisible ? "关闭搜索" : "搜索作品")
                 }
             }
-            .onChange(of: store.search) { _, _ in displayedCount = 12 }
+            .onChange(of: SearchQuery(store.search)) { _, _ in displayedCount = 12 }
             .onChange(of: reduceMotion) { _, _ in resetSwipe() }
             .onChange(of: searchFocused) { _, focused in if focused { resetSwipe() } }
             .onChange(of: selectedTab.wrappedValue) { _, tab in
@@ -161,7 +183,12 @@ struct GalleryView: View {
 
     private func galleryViewport(photos: [Photo], topSafeArea: CGFloat) -> some View {
         let topInset = favoritesOnly ? 0 : headerHeight
-        return photoPages(currentPhotos: photos, topInset: topInset)
+        return ScrollViewReader { reader in
+            photoPages(currentPhotos: photos, topInset: topInset)
+                .onChange(of: searchVisible) { _, visible in
+                    if visible { reader.scrollTo(store.filter, anchor: .top) }
+                }
+        }
             .overlay(alignment: .bottom) {
                 if !favoritesOnly && !searchFocused {
                     GalleryScrollEdgeBlur(edge: .bottom).frame(height: 54)
@@ -227,11 +254,12 @@ struct GalleryView: View {
 
     private func photoList(filter: GalleryFilter, photos: [Photo], isCurrent: Bool, width: CGFloat, topInset: CGFloat) -> some View {
         let filmMode = !favoritesOnly && filter == .film
+        let development: FilmDevelopment = filmMode ? (isCurrent ? .active(developmentID) : .preview) : .none
         let limit = isCurrent ? displayedCount : 12
         let canInteract = isCurrent && swipe == nil
         return ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 18) {
-                if searchVisible { searchField(active: isCurrent) }
+                if searchVisible { searchField(active: isCurrent, filter: filter).id(filter) }
                 if let error = store.error {
                     VStack(alignment: .leading, spacing: 10) {
                         Label("暂时无法更新作品", systemImage: "wifi.exclamationmark").font(.headline)
@@ -248,18 +276,27 @@ struct GalleryView: View {
                 }
                 if photos.isEmpty {
                     if store.loading { Color.clear.frame(height: 220) }
-                    else {
-                        ContentUnavailableView(favoritesOnly ? "把喜欢的光留下" : "这里还没有作品",
-                            systemImage: favoritesOnly ? "bookmark" : "photo.on.rectangle.angled",
-                            description: Text(favoritesOnly ? "在照片详情中点按书签，作品会保存在这里。" : "试试其他分类、清空搜索，或下拉刷新。"))
+                    else if store.error == nil {
+                        if !SearchQuery(store.search).isEmpty {
+                            ContentUnavailableView {
+                                Label("没有匹配的作品", systemImage: "magnifyingglass")
+                            } description: {
+                                Text("试试其他关键词，或切换图库分类。")
+                            } actions: {
+                                Button("清空关键词") { if canInteract { store.search = "" } }
+                            }
+                        } else {
+                            ContentUnavailableView(favoritesOnly ? "暂无收藏" : "这里还没有作品",
+                                systemImage: favoritesOnly ? "bookmark" : "photo.on.rectangle.angled",
+                                description: Text("试试其他分类，或下拉刷新。"))
+                        }
                     }
                 } else {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 14)], alignment: .leading, spacing: 22) {
                         ForEach(Array(photos.prefix(limit).enumerated()), id: \.element.id) { index, photo in
-                            GalleryTile(photo: photo, filmMode: filmMode, developmentID: isCurrent ? developmentID : nil,
-                                canInteract: canInteract) {
+                            GalleryTile(photo: photo, development: development, canInteract: canInteract) {
                                 guard canInteract, selectedTab.wrappedValue == AppSection.gallery.rawValue else { return }
-                                selected = PhotoSelection(id: photo.id, photos: photos)
+                                selected = PhotoSelection(photo: photo, photos: photos)
                             }.onAppear { if isCurrent && index == displayedCount - 1 && displayedCount < photos.count { displayedCount += 12 } }
                         }
                     }
@@ -376,25 +413,32 @@ struct GalleryView: View {
         searchFocused = showingSearch
     }
 
-    private func searchField(active: Bool) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+    private func searchField(active: Bool, filter: GalleryFilter) -> some View {
+        let scope = favoritesOnly ? "收藏" : filter.rawValue
+        let prompt = "在「\(scope)」中搜索作品"
+        return HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
             if active {
-                TextField("搜索地点、相机、胶卷…", text: $store.search)
+                TextField(prompt, text: $store.search)
                     .focused($searchFocused).submitLabel(.search).autocorrectionDisabled()
+                    .onSubmit { searchFocused = false }
+                    .accessibilityLabel(prompt).accessibilityHint("可组合地点、相机和胶卷，用空格分隔")
+                    .accessibilityIdentifier("gallerySearch")
                     .allowsHitTesting(swipe == nil)
             } else {
-                Text(store.search.isEmpty ? "搜索地点、相机、胶卷…" : store.search)
+                Text(store.search.isEmpty ? prompt : store.search)
                     .foregroundStyle(store.search.isEmpty ? .secondary : .primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if !store.search.isEmpty {
                 Button { if active && swipe == nil { store.search = "" } } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
                     .accessibilityLabel("清空搜索")
             }
-        }.padding(12).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        }.padding(.leading, 12).padding(.trailing, 4).frame(minHeight: 46)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
 
 }

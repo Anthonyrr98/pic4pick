@@ -1,14 +1,18 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 import { gsap } from 'gsap';
 import { useGSAP } from '@gsap/react';
 import { LIGHTBOX_MOTION, LIGHTBOX_SWIPE_MOTION } from '../constants/motionPresets';
 
 gsap.registerPlugin(useGSAP);
 
-export function useLightboxImageMotion(photoId, source, failed, imageRef, mediaRef, active = true, sourceCardRef = null) {
+export function useLightboxImageMotion(photoId, source, failed, imageRef, mediaRef, active = true,
+  sourceCardRef = null, { prepareFrame, onReady, exiting = false } = {}) {
   const outgoingRef = useRef(null);
   const switchRef = useRef({ direction: 0, dragX: 0, outgoingX: 0 });
   const revealedImageRef = useRef(null);
+  // Updating the displayed frame must not restart the incoming decode.
+  const readyRef = useRef(onReady);
+  useLayoutEffect(() => { readyRef.current = onReady; }, [onReady]);
 
   const removeOutgoing = useCallback(() => {
     const outgoing = outgoingRef.current;
@@ -33,19 +37,35 @@ export function useLightboxImageMotion(photoId, source, failed, imageRef, mediaR
     outgoingRef.current = outgoing;
   }, [mediaRef, removeOutgoing]);
 
-  const prepareSwitch = useCallback((direction, dragX = 0) => {
+  const prepareSwitch = useCallback((direction, dragX = 0, arrived = false) => {
+    // A completed swipe already moved the next preview into place. Use that
+    // photo as the bridge to the full image instead of replaying the switch.
+    if (arrived) {
+      removeOutgoing();
+      switchRef.current = { direction: 0, dragX: 0, outgoingX: 0 };
+      return;
+    }
     const image = imageRef.current;
     // Keep the last visible image through multiple requests while images load.
-    const imageIsVisible = image?.complete && image.naturalWidth && Number(gsap.getProperty(image, 'opacity')) >= 0.5;
+    const imageIsVisible = image && revealedImageRef.current === image && image.complete && image.naturalWidth
+      && (!outgoingRef.current || Number(gsap.getProperty(image, 'opacity')) >= 0.5);
     const visible = imageIsVisible ? image : outgoingRef.current;
     const outgoingX = dragX && visible ? dragX + Number(gsap.getProperty(visible, 'x')) : 0;
     switchRef.current = { direction, dragX, outgoingX };
     if (imageIsVisible) showOutgoing(image.currentSrc || image.src);
-  }, [imageRef, showOutgoing]);
+  }, [imageRef, removeOutgoing, showOutgoing]);
 
   useGSAP(() => {
     const image = imageRef.current;
-    if (!photoId) switchRef.current = { direction: 0, dragX: 0, outgoingX: 0 };
+    if (!photoId) {
+      switchRef.current = { direction: 0, dragX: 0, outgoingX: 0 };
+      revealedImageRef.current = null;
+    }
+    // During a reverse fade the pending photo must not flash through the old frame.
+    if (exiting && image && outgoingRef.current && revealedImageRef.current !== image) {
+      gsap.set(image, { opacity: 0 });
+      return;
+    }
     if (!photoId || failed || !image || !active) {
       removeOutgoing();
       if (image) gsap.set(image, { clearProps: 'opacity,transform' });
@@ -84,7 +104,9 @@ export function useLightboxImageMotion(photoId, source, failed, imageRef, mediaR
         revealed = true;
         revealedImageRef.current = image;
         settle?.kill();
-        if (reduce || document.hidden) {
+        // Never draw a snapshot in a different aperture or film stock.
+        const replace = readyRef.current?.(image.naturalWidth / image.naturalHeight);
+        if (replace || reduce || document.hidden || (outgoing && outgoing.src === image.currentSrc)) {
           gsap.set(image, { opacity: 1, x: 0, clearProps: 'opacity,transform' });
           removeOutgoing();
           return;
@@ -92,6 +114,9 @@ export function useLightboxImageMotion(photoId, source, failed, imageRef, mediaR
         const timeline = gsap.timeline({ onComplete: () => {
           if (outgoingRef.current === outgoing) removeOutgoing();
         } });
+        // Fade only the top layer when we have a snapshot. Fading both at
+        // once exposes the dark background midway through the transition.
+        if (outgoing) gsap.set(image, { opacity: 1 });
         timeline.to(image, { opacity: 1, x: 0, duration: LIGHTBOX_MOTION.duration, ease: LIGHTBOX_MOTION.ease,
           clearProps: 'opacity,transform' });
         if (outgoing) {
@@ -107,7 +132,11 @@ export function useLightboxImageMotion(photoId, source, failed, imageRef, mediaR
         const decodedSource = image.currentSrc || image.src;
         // load can precede decoding a large photograph. A late decode from an
         // abandoned photo/srcset must never start a new animation after cleanup.
-        Promise.resolve().then(() => image.decode?.()).catch(() => {}).then(() => {
+        const aspect = image.naturalWidth / image.naturalHeight;
+        Promise.all([
+          Promise.resolve().then(() => image.decode?.()).catch(() => {}),
+          prepareFrame?.(aspect),
+        ]).then(() => {
           if (!alive || request !== decoding) return;
           if ((image.currentSrc || image.src) !== decodedSource) { decode(); return; }
           reveal();
@@ -117,9 +146,7 @@ export function useLightboxImageMotion(photoId, source, failed, imageRef, mediaR
         if (!document.hidden || !alive) return;
         gsap.killTweensOf(image);
         settle?.progress(1);
-        if (image.complete && image.naturalWidth) {
-          revealed = true;
-          revealedImageRef.current = image;
+        if (revealed) {
           gsap.set(image, { clearProps: 'opacity,transform' });
           removeOutgoing();
         }
@@ -134,7 +161,7 @@ export function useLightboxImageMotion(photoId, source, failed, imageRef, mediaR
       };
     }, mediaRef);
     return () => media.revert();
-  }, { scope: mediaRef, dependencies: [photoId, source, failed, active, sourceCardRef], revertOnUpdate: true });
+  }, { scope: mediaRef, dependencies: [photoId, source, failed, active, sourceCardRef, prepareFrame, exiting], revertOnUpdate: true });
 
   useGSAP(() => () => removeOutgoing(), { scope: mediaRef });
   return prepareSwitch;

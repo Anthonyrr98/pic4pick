@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useRef } from 'react';
 import { gsap } from 'gsap';
 import { useGSAP } from '@gsap/react';
 import { INTRO_MOTION, ENTRY_MOTION } from '../constants/motionPresets';
@@ -18,46 +18,35 @@ export function AppLoading({ intro = false, rootRef, markRef, sheenRef }) {
   );
 }
 
-export function AppIntro({ ready, onComplete }) {
+export function AppIntro({ reveal, onPlayed, onComplete }) {
   const root = useRef(null);
   const mark = useRef(null);
   const sheen = useRef(null);
-  const timelineRef = useRef(null);
-  const readyRef = useRef(ready);
-  useLayoutEffect(() => { readyRef.current = ready; }, [ready]);
-
   useGSAP(() => {
     const media = gsap.matchMedia();
     media.add({ reduce: '(prefers-reduced-motion: reduce)', animate: '(prefers-reduced-motion: no-preference)' }, context => {
-      if (context.conditions.reduce) { onComplete(); return; }
-      const timeline = gsap.timeline({ onComplete });
-      timelineRef.current = timeline;
-      timeline.fromTo(mark.current, { y: 8, opacity: 0 },
+      if (context.conditions.reduce || document.hidden) { onComplete(); return; }
+      const timeline = gsap.timeline();
+      timeline.fromTo(mark.current, { y: ENTRY_MOTION.offset, opacity: 0 },
         { y: 0, opacity: 1, duration: INTRO_MOTION.mark, ease: ENTRY_MOTION.ease }, 0);
-      timeline.fromTo(sheen.current, { xPercent: 0, opacity: 0 },
-        { xPercent: 420, opacity: 0.8, duration: INTRO_MOTION.sheen, ease: 'power2.inOut' }, 0.08);
-      timeline.to(sheen.current, { opacity: 0, duration: 0.14 }, 0.44);
-      timeline.addLabel('ready', INTRO_MOTION.hold);
-      timeline.call(() => { if (!readyRef.current) timeline.pause(); }, [], INTRO_MOTION.hold);
-      timeline.to(root.current, { opacity: 0, scale: 1.01, duration: INTRO_MOTION.fade,
-        ease: INTRO_MOTION.ease }, INTRO_MOTION.hold);
-      const visibilityChanged = () => { if (document.hidden && readyRef.current) timeline.progress(1); };
+      timeline.fromTo(sheen.current, { xPercent: 0 },
+        { xPercent: 420, duration: INTRO_MOTION.sheen, ease: 'power2.inOut' }, 0.08);
+      timeline.fromTo(sheen.current, { opacity: 0 }, { opacity: 0.8, duration: 0.14 }, 0.08);
+      timeline.to(sheen.current, { opacity: 0, duration: 0.14 }, INTRO_MOTION.hold - 0.14);
+      timeline.call(onPlayed, [], INTRO_MOTION.hold);
+      const visibilityChanged = () => { if (document.hidden) onComplete(); };
       document.addEventListener('visibilitychange', visibilityChanged);
-      return () => {
-        document.removeEventListener('visibilitychange', visibilityChanged);
-        timelineRef.current = null;
-      };
+      return () => document.removeEventListener('visibilitychange', visibilityChanged);
     }, root);
     return () => media.revert();
-  }, { scope: root, dependencies: [onComplete], revertOnUpdate: true });
+  }, { scope: root, dependencies: [onPlayed, onComplete], revertOnUpdate: true });
 
+  // The gallery enters in this same React commit. Never uncover fully visible
+  // cards and then send them back to zero opacity when the cover unmounts.
   useGSAP(() => {
-    const timeline = timelineRef.current;
-    if (ready && timeline) {
-      if (document.hidden) timeline.progress(1);
-      else if (timeline.time() >= INTRO_MOTION.hold) timeline.play();
-    }
-  }, { dependencies: [ready] });
+    if (!reveal) return;
+    gsap.to(root.current, { opacity: 0, duration: INTRO_MOTION.fade, ease: INTRO_MOTION.ease, onComplete });
+  }, { scope: root, dependencies: [reveal, onComplete], revertOnUpdate: true });
 
   return <AppLoading intro rootRef={root} markRef={mark} sheenRef={sheen} />;
 }

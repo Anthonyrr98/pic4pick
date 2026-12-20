@@ -17,6 +17,16 @@ struct PhotoPresentationChecks {
             let height = width / PhotoPresentationPolicy.cardAspectRatio
             precondition(abs(height / width - 4.0 / 3.0) < 0.00001)
         }
-        print("Photo presentation checks passed: 3:4 cards, cover only for ordinary previews, full film/detail composition.")
+        let ids = (0..<10000).map(String.init)
+        let pages = PhotoPageOrder(ids: ids)
+        precondition(pages.neighbor(of: "0", offset: -1) == nil)
+        precondition(pages.neighbor(of: "9999", offset: 1) == nil)
+        precondition(pages.neighbor(of: "5000", offset: 0) == nil)
+        precondition(pages.neighbor(of: "5000", offset: -1) == "4999")
+        let refreshed = PhotoPageOrder(ids: ids.filter { $0 != "4999" })
+        precondition(refreshed.index(of: "5000") == 4999)
+        precondition(refreshed.neighbor(of: "5000", offset: -1) == "4998")
+        precondition(refreshed.neighbor(of: "4999", offset: 1) == nil)
+        print("Photo presentation checks passed: 3:4 cards, full film/detail composition, ordered paging and removals.")
     }
 }

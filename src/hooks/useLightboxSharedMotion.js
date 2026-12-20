@@ -16,13 +16,15 @@ function readCard(card) {
   return { rect, radius: parseFloat(style.borderTopLeftRadius) || 0 };
 }
 
-export function captureLightboxSource(card, photoId) {
-  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.hidden) return null;
-  const origin = readCard(card);
+export function captureLightboxSource(card, photoId, animate = true) {
   const image = card?.querySelector('img.loaded');
-  if (!origin || !image?.complete || !image.naturalWidth || !image.currentSrc) return null;
-  return { card, photoId, origin, src: image.currentSrc,
-    aspect: image.naturalWidth / image.naturalHeight };
+  if (!image?.complete || !image.naturalWidth || !image.currentSrc) return null;
+  // Even when a shared transition would crop the film or violate reduced
+  // motion, the decoded thumbnail can fill the aperture during loading.
+  const preview = { photoId, src: image.currentSrc, aspect: image.naturalWidth / image.naturalHeight };
+  if (!animate || document.hidden || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return preview;
+  const origin = readCard(card);
+  return origin ? { ...preview, card, origin } : preview;
 }
 
 function coverPose({ rect, radius }, width, height) {
@@ -41,15 +43,13 @@ export function useLightboxSharedMotion({ rootRef, mediaRef, imageRef, sourceRef
   const closeRef = useRef(null);
 
   useGSAP((_context, contextSafe) => {
-    const source = sourceRef.current;
-    if (!present || failed || !source || source.photoId !== photoId) return;
+    let source = sourceRef.current;
+    if (!present || failed || !photoId) return;
     const root = rootRef.current;
     const media = mediaRef.current;
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
     if (!root || !media || preference.matches || document.hidden) return;
-    const { width, height } = media.getBoundingClientRect();
-    if (!width || !height) return;
-    const radius = parseFloat(getComputedStyle(media).borderTopLeftRadius) || 0;
+    const enter = source?.origin && source.photoId === photoId;
     let layer;
     let timeline;
 
@@ -59,7 +59,7 @@ export function useLightboxSharedMotion({ rootRef, mediaRef, imageRef, sourceRef
       layer?.remove();
       layer = null;
       delete root.dataset.sharedPhotoMotion;
-      source.card.removeAttribute('data-shared-photo-source');
+      source?.card?.removeAttribute('data-shared-photo-source');
     };
     const makeLayer = (src, bounds) => {
       const image = document.createElement('img');
@@ -80,24 +80,35 @@ export function useLightboxSharedMotion({ rootRef, mediaRef, imageRef, sourceRef
       timeline = gsap.timeline({ onComplete: phase === 'enter' ? clear : undefined });
       timeline.to(layer, { ...pose, duration, ease: SHARED_PHOTO_MOTION.ease });
     };
-    makeLayer(source.src, { width, height });
-    // The live aperture defines the full-image endpoint. The thumbnail crop
-    // animates separately so changing aspect ratios never stretches the photo.
-    const { x, y } = Flip.fit(layer, media, { scale: true, getVars: true });
-    const expanded = { x, y, scale: 1, clipPath: `inset(0px 0px round ${radius}px)` };
-    gsap.set(layer, coverPose(source.origin, width, height));
-    play('enter', expanded, SHARED_PHOTO_MOTION.enter);
+    let bounds;
+    if (enter) {
+      bounds = media.getBoundingClientRect();
+      if (!bounds.width || !bounds.height) return;
+      const radius = parseFloat(getComputedStyle(media).borderTopLeftRadius) || 0;
+      makeLayer(source.src, bounds);
+      // Animate the thumbnail crop separately so aspect changes never stretch it.
+      const { x, y } = Flip.fit(layer, media, { scale: true, getVars: true });
+      gsap.set(layer, coverPose(source.origin, bounds.width, bounds.height));
+      play('enter', { x, y, scale: 1, clipPath: `inset(0px 0px round ${radius}px)` }, SHARED_PHOTO_MOTION.enter);
+    }
 
     closeRef.current = contextSafe(() => {
       if (root.dataset.state !== 'open' || root.dataset.sharedPhotoMotion === 'exit') return;
-      if (parseFloat(media.style.getPropertyValue('--lightbox-swipe-x'))) return;
+      if (root.dataset.dragAxis === 'x') return;
+      // A downward gesture after paging returns to the *current* visible
+      // card. Button/keyboard exits after paging keep their ordinary fade.
+      if (!enter) {
+        if (root.dataset.dragAxis !== 'y' || media.closest('.lightbox-panel--film')) return;
+        const card = document.querySelector(`#gallery-view.active .photo-card[data-photo-id="${CSS.escape(String(photoId))}"]`);
+        source = captureLightboxSource(card, photoId);
+        if (!source?.origin) return;
+      }
       const destination = readCard(source.card);
       if (preference.matches || document.hidden || !destination
         || source.card.dataset.photoId !== String(photoId)) {
         clear();
         return;
       }
-      let bounds = { width, height };
       if (!layer) {
         const image = imageRef.current;
         const hasPreview = image?.complete && image.naturalWidth && Number(gsap.getProperty(image, 'opacity')) === 1;

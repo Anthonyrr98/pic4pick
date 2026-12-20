@@ -2,13 +2,56 @@ name: iOS native checks
 
 on:
   pull_request:
-    paths: ['ios/**', 'packages/shared/**', 'public/**', 'package-lock.json', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'packages/shared/**', 'public/**', 'package-lock.json', '.github/workflows/ios.yml',
+            'src/utils/**', 'src/constants/**', 'supabase/migrations/*ios_gallery_revision*.sql']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  maps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PIC4PICK_STAGING_ENVIRONMENT: staging
+      PIC4PICK_STAGING_SUPABASE_URL: https://db.example.invalid
+      PIC4PICK_STAGING_SUPABASE_ANON_KEY: sb_publishable_simulator_fixture
+      PIC4PICK_STAGING_API_BASE_URL: https://api.example.invalid
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify gallery dependencies are included in the checkout
+        run: |
+          git ls-files --error-unmatch ios/Sources/Pic4Pick/SpatialDepthPrefetch.swift \
+            ios/Sources/Pic4Pick/GalleryInteraction.swift ios/Sources/Pic4Pick/GalleryMetrics.swift \
+            ios/Tests/GalleryInteractionChecks.swift ios/Tests/GalleryPerformanceChecks.swift \
+            packages/shared/mapCoordinates.ts supabase/migrations/20261215212014_ios_gallery_revision_counts.sql \
+            ios/Web/NearbyLocations.ts ios/NativeTests/Unit/GalleryRefreshTests.swift \
+            ios/scripts/check-nearby-locations.mjs supabase/migrations/20261119172917_ios_gallery_revision.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: python -m pip install playwright
+      - run: python ios/scripts/check-map-release.py
+      - run: node ios/scripts/check-nearby-locations.mjs
+      - name: Verify standard, Mapbox and internal preview bundles
+        run: |
+          set -eu
+          mkdir -p .artifacts
+          node ios/scripts/prepare.mjs staging
+          node ios/scripts/check-parity.mjs
+          python ios/scripts/check-map-ui.py
+          export PIC4PICK_STAGING_MAPBOX_PUBLIC_TOKEN=pk.fixture
+          for mode in 0 1; do
+            export PIC4PICK_INTERNAL_MAP_PREVIEW="$mode"
+            node ios/scripts/prepare.mjs staging
+            python ios/scripts/check-map-ui.py
+          done
   simulator:
     runs-on: macos-26
     timeout-minutes: 35
@@ -26,6 +69,7 @@ jobs:
       - run: npm ci
       - run: command -v xcodegen >/dev/null || brew install xcodegen
       - run: bash ios/scripts/prepare-store.sh staging
+      - run: bash ios/scripts/check-offline.sh
       - name: Run XCTest and XCUITest
         run: |
           set -euo pipefail

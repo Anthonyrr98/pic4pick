@@ -23,7 +23,8 @@ export function readTheme() {
 }
 
 export function applyTheme(id) {
+  const preset = getThemeDefinition(id);
   document.documentElement.dataset.theme = id;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content',
-    getThemeDefinition(id).colors[0]);
+  document.documentElement.style.setProperty('--theme-duration', preset.duration + 's');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', preset.colors[0]);
 }

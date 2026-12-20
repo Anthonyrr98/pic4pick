@@ -1,66 +1,72 @@
 import SwiftUI
+import UIKit
 
 struct PhotoViewerBackdrop: View {
-    private struct Backdrop: Identifiable {
-        let id = UUID()
-        let image: UIImage
-    }
-
-    private static let fadeDuration = 0.32
     let photo: Photo?
     @EnvironmentObject private var store: GalleryStore
     @Environment(\.galleryAppearance) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @State private var backdrops: [Backdrop] = []
+    @State private var image: UIImage?
 
     var body: some View {
         GeometryReader { geometry in
             ZStack {
                 theme.background
                 if !reduceTransparency {
-                    ForEach(Array(backdrops.enumerated()), id: \.element.id) { index, backdrop in
-                        ZStack {
-                            Image(uiImage: backdrop.image).resizable().scaledToFill()
-                                .frame(width: geometry.size.width, height: geometry.size.height)
-                                .clipped()
-                            (theme == .dark ? Color.black : Color.white)
-                                .opacity(theme == .dark ? PhotoViewerBackdropStyle.darkVeilOpacity : PhotoViewerBackdropStyle.lightVeilOpacity)
-                        }
-                        .compositingGroup()
-                        .transition(.asymmetric(insertion: .opacity, removal: .identity))
-                        .zIndex(Double(index + 1))
+                    BackdropImage(image: image, reduceMotion: reduceMotion)
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                    if image != nil {
+                        (theme == .dark ? Color.black : Color.white)
+                            .opacity(theme == .dark ? PhotoViewerBackdropStyle.darkVeilOpacity : PhotoViewerBackdropStyle.lightVeilOpacity)
                     }
                 }
             }
-            .animation(reduceMotion ? nil : (backdrops.count > 1 ? .easeInOut(duration: Self.fadeDuration) : .easeOut(duration: 0.18)),
-                value: backdrops.last?.id)
         }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
-        .task(id: backdrops.last?.id) {
-            guard backdrops.count > 1, let current = backdrops.last else { return }
-            // Keep the last background underneath until the new layer is opaque.
-            try? await Task.sleep(for: .seconds(Self.fadeDuration + 0.04))
-            guard !Task.isCancelled, backdrops.last?.id == current.id else { return }
-            backdrops = [current]
-        }
-        .task(id: reduceTransparency ? nil : photo?.id) {
+        .task(id: reduceTransparency ? nil : photo?.imageSource) {
             guard !reduceTransparency, let photo, let config = store.config else {
-                backdrops = []
+                image = nil
                 return
             }
-            let candidates = photo.thumbnailURL == photo.imageURL ? [photo.imageURL] : [photo.thumbnailURL, photo.imageURL]
+            let candidates = GalleryCatalogEngine.media(photo, detail: false).candidates
             for url in candidates.compactMap({ config.mediaURL($0) }) {
                 let loaded = try? await ImageCache.shared.viewerBackdrop(url)
                 guard !Task.isCancelled else { return }
                 if let loaded {
-                    let backdrop = Backdrop(image: loaded)
-                    if reduceMotion { backdrops = [backdrop] }
-                    else { backdrops.append(backdrop) }
+                    image = loaded
                     return
                 }
             }
-            if !Task.isCancelled { backdrops = [] }
+            if !Task.isCancelled { image = nil }
         }
+    }
+}
+
+// One image layer and one replaceable transition, even when a new page arrives
+// before the previous dissolve finishes. Keep the old bitmap until loading succeeds.
+private struct BackdropImage: UIViewRepresentable {
+    let image: UIImage?
+    let reduceMotion: Bool
+    private static let transitionKey = "photoBackdrop"
+
+    func makeUIView(context: Context) -> UIImageView {
+        let view = UIImageView()
+        view.contentMode = .scaleAspectFill
+        view.clipsToBounds = true
+        return view
+    }
+
+    func updateUIView(_ view: UIImageView, context: Context) {
+        if reduceMotion || image == nil { view.layer.removeAnimation(forKey: Self.transitionKey) }
+        guard view.image !== image else { return }
+        if !reduceMotion, image != nil {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = view.image == nil ? 0.18 : 0.32
+            fade.timingFunction = CAMediaTimingFunction(name: view.image == nil ? .easeOut : .easeInEaseOut)
+            view.layer.add(fade, forKey: Self.transitionKey)
+        }
+        view.image = image
     }
 }
 
@@ -101,6 +107,7 @@ private struct PhotoInfoScrollFrost: View {
 
 struct PhotoViewerInfoPanel<Actions: View>: View {
     let photo: Photo
+    @StateObject private var geography: PhotoGeography
     @Binding var section: PhotoInfoSection
     @Binding var expanded: Bool
     let motion: PhotoViewerMotion
@@ -141,6 +148,7 @@ struct PhotoViewerInfoPanel<Actions: View>: View {
         interaction: PhotoPanelInteraction, session: PhotoPreviewSession? = nil,
         sectionTextSize: CGFloat, sectionControlHeight: CGFloat, @ViewBuilder actions: @escaping () -> Actions) {
         self.photo = photo; _section = section; _expanded = expanded; self.motion = motion; self.layout = layout
+        _geography = StateObject(wrappedValue: PhotoGeography(photo: photo))
         self.prepared = prepared; self.prewarmMap = prewarmMap; self.mapActive = mapActive; self.liveMetadata = liveMetadata
         self.interaction = interaction; self.actions = actions
         self.session = session
@@ -155,11 +163,11 @@ struct PhotoViewerInfoPanel<Actions: View>: View {
                     handle(expanded: true).frame(height: CGFloat(layout.expandedHandleHeight))
                     ScrollViewReader { proxy in
                         ScrollView {
-                            PhotoMetadataView(photo: photo, embedded: true, immersive: true,
+                            PhotoMetadataView(photo: photo, geography: geography, embedded: true, immersive: true,
                                 active: liveMetadata, mapActive: mapActive, prewarmMap: prewarmMap,
                                 scrollSpaceID: scrollSpace, scrollViewport: layout.expandedPanel - layout.expandedHandleHeight,
                                 onVisibleSectionChange: updateVisibleSection)
-                                .id(photo.id).padding(.bottom, CGFloat(70 + layout.safeBottom) + footerGrowth)
+                                .padding(.bottom, CGFloat(70 + layout.safeBottom) + footerGrowth)
                                 .background {
                                     if session == nil { PhotoPanelScrollBridge(interaction: interaction, active: expanded) }
                                 }
@@ -204,9 +212,8 @@ struct PhotoViewerInfoPanel<Actions: View>: View {
                         else {
                             sheet.fill(.ultraThinMaterial).opacity(CompactInfoStyle.materialOpacity)
                                 .overlay {
-                                    CompactPhotoLocationMap(photo: photo, config: store.config,
+                                    CompactPhotoLocationMap(geography: geography, config: store.config,
                                         active: !expanded, session: session)
-                                        .id(photo.id)
                                 }
                                 .overlay {
                                     sheet.fill(.white.opacity(theme == .dark ? CompactInfoStyle.darkMilkOpacity : CompactInfoStyle.milkOpacity))

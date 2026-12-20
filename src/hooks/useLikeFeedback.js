@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { gsap } from 'gsap';
 import { useGSAP } from '@gsap/react';
+import { LIKE_MOTION as motion } from '../constants/motionPresets';
 
 gsap.registerPlugin(useGSAP);
 
@@ -22,45 +23,53 @@ export function useLikeFeedback(buttonRef, liked, count, active, enabled = true)
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
     let timeline;
     let observer;
+    let numberOpacity;
+    const visibilityChanged = () => { if (document.hidden) settle(); };
     const settle = () => {
-      timeline?.kill();
+      if (!timeline) return;
+      timeline.kill();
       timeline = null;
       observer?.disconnect();
       observer = null;
+      preference.removeEventListener('change', settle);
+      document.removeEventListener('visibilitychange', visibilityChanged);
       gsap.set(targets, { clearProps: 'transform,opacity,willChange' });
       delete button.dataset.likeAnimating;
     };
     const play = contextSafe(adding => {
-      settle();
-      if (preference.matches || document.hidden) return;
-      const numberOpacity = Number(getComputedStyle(number).opacity);
-      button.dataset.likeAnimating = '';
-      gsap.set(targets, { willChange: 'transform,opacity' });
-      timeline = gsap.timeline({ defaults: { ease: 'power2.out' }, onComplete: settle });
-      timeline.fromTo(heart, { scale: adding ? 0.86 : 1.12 },
-        { scale: adding ? 1.28 : 0.9, duration: 0.14 }, 0)
-        .to(heart, { scale: 1, duration: 0.22 }, 0.14)
-        .fromTo(number, { y: adding ? 5 : -5, opacity: 0.35 },
-          { y: 0, opacity: numberOpacity, duration: 0.26 }, 0.05);
-      if (adding) timeline.fromTo(bursts, { opacity: 0, scale: 0.6 },
-        { opacity: 0.85, scale: 1.1, duration: 0.14, stagger: 0.035 }, 0.02)
-        .to(bursts, { opacity: 0, scale: 1.5, duration: 0.25, stagger: 0.035 }, 0.195);
-      observer = new IntersectionObserver(entries => {
-        if (entries.some(entry => !entry.isIntersecting)) settle();
-      });
-      observer.observe(button);
+      if (preference.matches || document.hidden) { settle(); return; }
+      // Interrupt only the tween. Keep its rendered pose and observer so a
+      // quick reversal never resets the heart or flashes the count again.
+      if (timeline) timeline.kill();
+      else {
+        numberOpacity = Number(getComputedStyle(number).opacity);
+        button.dataset.likeAnimating = '';
+        gsap.set(targets, { willChange: 'transform,opacity' });
+        gsap.set(number, { y: adding ? motion.countOffset : -motion.countOffset, opacity: 0.5 });
+        observer = new IntersectionObserver(entries => {
+          if (entries.some(entry => !entry.isIntersecting)) settle();
+        });
+        observer.observe(button);
+        preference.addEventListener('change', settle);
+        document.addEventListener('visibilitychange', visibilityChanged);
+      }
+      timeline = gsap.timeline({ defaults: { ease: motion.ease }, onComplete: settle });
+      timeline.to(heart, { scale: adding ? motion.addScale : motion.removeScale, duration: motion.press }, 0)
+        .to(heart, { scale: 1, duration: motion.settle })
+        .to(number, { y: 0, opacity: numberOpacity, duration: motion.settle }, 0);
+      if (adding) {
+        timeline.to(bursts, { opacity: 0.5, scale: 1.05, duration: motion.press, stagger: motion.burstStagger }, 0)
+          .to(bursts, { opacity: 0, scale: 1.25, duration: motion.settle, stagger: motion.burstStagger }, motion.press);
+      } else {
+        timeline.to(bursts, { opacity: 0, duration: motion.press }, 0);
+      }
     });
-    const visibilityChanged = () => { if (document.hidden) settle(); };
     playRef.current = play;
     settleRef.current = settle;
-    preference.addEventListener('change', settle);
-    document.addEventListener('visibilitychange', visibilityChanged);
     return () => {
       settle();
       playRef.current = null;
       settleRef.current = null;
-      preference.removeEventListener('change', settle);
-      document.removeEventListener('visibilitychange', visibilityChanged);
     };
   }, { scope: buttonRef, dependencies: [enabled], revertOnUpdate: true });
 

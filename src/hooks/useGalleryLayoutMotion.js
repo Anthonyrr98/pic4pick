@@ -59,11 +59,11 @@ export function useGalleryLayoutMotion(rootRef, active, filterKey, prepareRef, f
       delete root.dataset.layoutMotion;
     };
     const cancel = () => { pendingRef.current = null; clear(); };
-    const capture = nextFilter => {
+    const capture = (nextFilter, animate = true) => {
       root.dispatchEvent(new Event('gallerylayoutstart'));
       // Film changes the whole print geometry and theme. Keep its full-image
       // reveal instead of stretching a cropped card into a film aperture.
-      if (!active || preference.matches || document.hidden || (nextFilter === 'film') !== filmFrames) {
+      if (!animate || !active || preference.matches || document.hidden || (nextFilter === 'film') !== filmFrames) {
         cancel(); return;
       }
       const cards = visibleCards(root, targets);

@@ -14,32 +14,13 @@ enum GalleryRefreshNotice: Equatable {
 struct PhotoLikeState {
     let liked: Bool
     let count: Int
+    var needsConfirmation = false
 }
 
 @MainActor @Observable
 private final class PhotoLikeUpdate {
     var pending: PhotoLikeState?
-}
-
-private struct PhotoLikeResponse: Decodable {
-    struct Result: Decodable {
-        let id: String
-        let likes: Int
-    }
-
-    let success: Bool
-    let data: Result
-}
-
-private struct PendingLikeOperation: Codable {
-    let id: UUID
-    let delta: Int
-    let createdAt: Date
-}
-
-private struct StoredLikes: Codable {
-    let liked: Set<String>
-    let pending: [String: PendingLikeOperation]
+    var needsConfirmation = false
 }
 
 @MainActor
@@ -50,12 +31,13 @@ final class GalleryStore: ObservableObject {
         let latitude: Double?
         let longitude: Double?
         var ordered: [Photo]?
-        var matches: (query: String, photos: [Photo])?
+        var matches: (query: SearchQuery, photos: [Photo])?
     }
 
     @Published private(set) var photos: [Photo] = [] {
         didSet { displayedPhotos.removeAll() }
     }
+    private(set) var photoListRevision = 0
     private var photoIndices: [String: Int] = [:]
     @Published private(set) var loading = false
     @Published private(set) var error: String?
@@ -66,8 +48,7 @@ final class GalleryStore: ObservableObject {
     @Published var favorites: Set<String> {
         didSet { displayedPhotos.removeValue(forKey: nil) }
     }
-    private var liked: Set<String>
-    private var pendingLikes: [String: PendingLikeOperation]
+    private var likes: StoredLikes
     private var likeUpdates: [String: PhotoLikeUpdate] = [:]
     @Published private(set) var brandTitle = "Light of Anthony"
     @Published private(set) var brandSubtitle = "PHOTOGRAPHIC ARCHIVE"
@@ -76,12 +57,16 @@ final class GalleryStore: ObservableObject {
         didSet {
             cachedDiscoveryIndex = nil
             displayedPhotos.removeAll()
-            mapLocations = catalog.locations.map(\.mapMarker)
+            let locations = catalog.locations
+            mapLocations = locations.map(\.mapMarker)
+            mapLocationIndices = Dictionary(locations.indices.lazy.map { (locations[$0].id, $0) },
+                uniquingKeysWith: { first, _ in first })
         }
     }
     private var cachedDiscoveryIndex: ExploreDiscoveryIndex?
     private var displayedPhotos: [GalleryFilter?: DisplayedPhotos] = [:]
     private(set) var mapLocations: [WebsiteMapMarker] = []
+    private(set) var mapLocationIndices: [String: Int] = [:]
     @Published private(set) var mapConfig: [String: JSONValue] = [:]
     let config: ClientConfig?
     let spatialClient: SpatialDepthClient?
@@ -105,8 +90,10 @@ final class GalleryStore: ObservableObject {
     var discoveryIndex: ExploreDiscoveryIndex {
         if let cachedDiscoveryIndex { return cachedDiscoveryIndex }
         // Catalog replacement accompanies every photo snapshot. Local likes do not affect covers.
-        let index = ExploreDiscoveryIndex(places: catalog.provinces.flatMap(\.discoveryPlaces), photos: photos,
-            additionalSearchPlaces: catalog.locations.map(\.discoveryPlace))
+        let index = GalleryMetrics.measure("DiscoveryIndex") {
+            ExploreDiscoveryIndex(places: catalog.provinces.flatMap(\.discoveryPlaces), photos: photos,
+                additionalSearchPlaces: catalog.locations.map(\.discoveryPlace))
+        }
         cachedDiscoveryIndex = index
         return index
     }
@@ -115,8 +102,7 @@ final class GalleryStore: ObservableObject {
         favorites = Set(UserDefaults.standard.stringArray(forKey: "pic4pick.favorites") ?? [])
         let storedLikes = UserDefaults.standard.data(forKey: "pic4pick.likeState.v2")
             .flatMap { try? JSONDecoder().decode(StoredLikes.self, from: $0) }
-        liked = storedLikes?.liked ?? Set(UserDefaults.standard.stringArray(forKey: "pic4pick.likes") ?? [])
-        pendingLikes = storedLikes?.pending ?? [:]
+        likes = storedLikes ?? StoredLikes(liked: Set(UserDefaults.standard.stringArray(forKey: "pic4pick.likes") ?? []))
         config = Bundle.module.url(forResource: "ClientConfig", withExtension: "json")
             .flatMap { try? Data(contentsOf: $0) }
             .flatMap { try? JSONDecoder().decode(ClientConfig.self, from: $0) }
@@ -147,6 +133,7 @@ final class GalleryStore: ObservableObject {
             uniquingKeysWith: { first, _ in first })
         photos = next
         photoIndices = indices
+        photoListRevision &+= 1
     }
 
     func displayed(favoritesOnly: Bool = false, location: CLLocation? = nil, filter: GalleryFilter? = nil) -> [Photo] {
@@ -159,28 +146,30 @@ final class GalleryStore: ObservableObject {
         } else {
             snapshot = DisplayedPhotos(latitude: coordinate?.latitude, longitude: coordinate?.longitude)
         }
-        let query = search
+        let query = SearchQuery(search)
         if query.isEmpty {
             if let ordered = snapshot.ordered { return ordered }
-            let ordered = orderedPhotos(filter: filter, coordinate: coordinate, query: "")
+            let ordered = orderedPhotos(filter: filter, coordinate: coordinate, query: query)
             snapshot.ordered = ordered
             displayedPhotos[filter] = snapshot
             return ordered
         }
         if let matches = snapshot.matches, matches.query == query { return matches.photos }
         // Without a cached order, only sort the works that match the search.
-        let matches = snapshot.ordered?.filter { $0.searchable.localizedCaseInsensitiveContains(query) }
-            ?? orderedPhotos(filter: filter, coordinate: coordinate, query: query)
+        let matches = GalleryMetrics.measure("GallerySearch") {
+            snapshot.ordered?.filter { query.matches($0.searchable) }
+                ?? orderedPhotos(filter: filter, coordinate: coordinate, query: query)
+        }
         snapshot.matches = (query, matches)
         displayedPhotos[filter] = snapshot
         return matches
     }
 
-    private func orderedPhotos(filter: GalleryFilter?, coordinate: CLLocationCoordinate2D?, query: String) -> [Photo] {
+    private func orderedPhotos(filter: GalleryFilter?, coordinate: CLLocationCoordinate2D?, query: SearchQuery) -> [Photo] {
         var result = photos
         if filter == nil || !query.isEmpty {
             result = result.filter { (filter != nil || favorites.contains($0.id)) &&
-                (query.isEmpty || $0.searchable.localizedCaseInsensitiveContains(query)) }
+                query.matches($0.searchable) }
         }
         if filter == .film { result = result.filter(\.isFilm) }
         if filter == .random {
@@ -212,9 +201,18 @@ final class GalleryStore: ObservableObject {
     }
 
     func refreshOnForeground() async {
+        guard !Task.isCancelled else { return }
+        discardExpiredPhotos()
         let feedback: RefreshFeedback = didOpenGallery ? .silent : .opening
         didOpenGallery = true
         await refresh(feedback: feedback)
+    }
+
+    private func discardExpiredPhotos() {
+        guard let fetchedAt, !(0..<300).contains(Date().timeIntervalSince(fetchedAt)) else { return }
+        self.fetchedAt = nil
+        replacePhotos(with: [])
+        catalog = .empty
     }
 
     func refresh(feedback: RefreshFeedback = .silent) async {
@@ -281,17 +279,15 @@ final class GalleryStore: ObservableObject {
             if error != nil { error = nil }
             if randomRanks.isEmpty || Set(randomRanks.keys) != ids { reshuffle() }
             finishRefreshFeedback(activeRefreshResult)
-            await reader.save(GalleryCache(source: cache.source, fetchedAt: cache.fetchedAt, photos: photos), generation: generation)
+            // The revision confirms the server snapshot before local like overrides.
+            await reader.save(cache, generation: generation)
             await loadBrand(generation: generation)
         } catch is CancellationError { }
         catch let error as URLError where error.code == .cancelled { }
         catch {
             guard !Task.isCancelled, generation == readGeneration else { return }
             self.error = error.localizedDescription
-            if fetchedAt.map({ Date().timeIntervalSince($0) >= 300 }) ?? true {
-                replacePhotos(with: [])
-                catalog = .empty
-            }
+            discardExpiredPhotos()
         }
         await mapConfigRefresh
     }
@@ -323,25 +319,12 @@ final class GalleryStore: ObservableObject {
     }
 
     private func loadMapConfig(generation: Int) async {
-        struct Response: Decodable { let data: [String: String] }
-        var cloud: [String: String] = [:]
-        if let config, let url = ClientConfig.httpsURL(config.apiBaseURL + "/api/public/map-config"),
-           let (data, response) = try? await URLSession.shared.data(for: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)),
-           let http = response as? HTTPURLResponse, http.statusCode == 200,
-           let result = try? JSONDecoder().decode(Response.self, from: data) {
-            cloud = result.data
-        }
-        guard !Task.isCancelled, generation == readGeneration else { return }
-        let allowed = ["VITE_MAP_STYLE_PRESET", "VITE_MAP_USE_AMAP_SDK", "VITE_AMAP_MAP_STYLE", "VITE_GAODE_RASTER_STYLE"]
-        var next = defaultMapConfig
-        for key in allowed {
-            if let value = cloud[key], !value.isEmpty { next[key] = .string(value) }
-        }
-        // Legacy overrides can select an engine or theme without a preset ID.
-        if cloud["VITE_MAP_STYLE_PRESET"] == nil,
-           cloud["VITE_MAP_USE_AMAP_SDK"] != nil || cloud["VITE_AMAP_MAP_STYLE"] != nil {
-            next.removeValue(forKey: "VITE_MAP_STYLE_PRESET")
-        }
+        guard let config, let url = ClientConfig.httpsURL(config.apiBaseURL + "/api/public/map-config"),
+              let (data, response) = try? await URLSession.shared.data(for: URLRequest(url: url,
+                  cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)),
+              !Task.isCancelled, generation == readGeneration,
+              let next = PublicMapStyle.replacement(status: (response as? HTTPURLResponse)?.statusCode,
+                  data: data, defaults: defaultMapConfig) else { return }
         if next != mapConfig { mapConfig = next }
     }
 
@@ -352,7 +335,9 @@ final class GalleryStore: ObservableObject {
     }
 
     func likeState(for photo: Photo) -> PhotoLikeState {
-        likeUpdate(for: photo.id).pending ?? PhotoLikeState(liked: liked.contains(photo.id), count: photo.likes)
+        let update = likeUpdate(for: photo.id)
+        return update.pending ?? PhotoLikeState(liked: likes.liked.contains(photo.id),
+            count: self.photo(withID: photo.id)?.likes ?? photo.likes, needsConfirmation: update.needsConfirmation)
     }
 
     func isUpdatingLike(_ photo: Photo) -> Bool { likeUpdate(for: photo.id).pending != nil }
@@ -360,6 +345,7 @@ final class GalleryStore: ObservableObject {
     private func likeUpdate(for id: String) -> PhotoLikeUpdate {
         if let update = likeUpdates[id] { return update }
         let update = PhotoLikeUpdate()
+        update.needsConfirmation = likes.pending[id] != nil
         likeUpdates[id] = update
         return update
     }
@@ -373,18 +359,15 @@ final class GalleryStore: ObservableObject {
             notice = "点赞服务暂不可用。"
             return nil
         }
-        let wasLiked = liked.contains(photo.id)
-        if let prior = pendingLikes[photo.id], Date().timeIntervalSince(prior.createdAt) >= 7 * 24 * 60 * 60 {
-            pendingLikes.removeValue(forKey: photo.id)
+        let count = self.photo(withID: photo.id)?.likes ?? photo.likes
+        guard let (operation, nextCount) = likes.begin(photo.id, count: count) else {
+            update.needsConfirmation = false
             savePendingLikes()
             notice = "上次点赞结果已无法确认。再次点按会发起新操作。"
             return nil
         }
-        let operation = pendingLikes[photo.id] ?? PendingLikeOperation(id: UUID(), delta: wasLiked ? -1 : 1, createdAt: Date())
-        pendingLikes[photo.id] = operation
         savePendingLikes()
-        let count = self.photo(withID: photo.id)?.likes ?? photo.likes
-        let pending = PhotoLikeState(liked: operation.delta > 0, count: max(0, count + operation.delta))
+        let pending = PhotoLikeState(liked: operation.delta > 0, count: nextCount)
         update.pending = pending
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         Task { await submitLike(id: photo.id, operation: operation, url: url, update: update) }
@@ -392,35 +375,32 @@ final class GalleryStore: ObservableObject {
     }
 
     private func savePendingLikes() {
-        if let data = try? JSONEncoder().encode(StoredLikes(liked: liked, pending: pendingLikes)) {
+        if let data = try? JSONEncoder().encode(likes) {
             defaults.set(data, forKey: "pic4pick.likeState.v2")
         }
     }
 
     private func submitLike(id: String, operation: PendingLikeOperation, url: URL, update: PhotoLikeUpdate) async {
-        defer { update.pending = nil }
-        do {
-            var request = URLRequest(url: url, timeoutInterval: 60)
-            request.httpMethod = "PATCH"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: ["delta": operation.delta, "operationId": operation.id.uuidString])
-            let (data, response) = try await URLSession.shared.data(for: request)
-            if let status = (response as? HTTPURLResponse)?.statusCode, [400, 404, 409].contains(status) {
-                pendingLikes.removeValue(forKey: id)
-                savePendingLikes()
-            }
-            guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode),
-                  let result = try? JSONDecoder().decode(PhotoLikeResponse.self, from: data),
-                  result.success, result.data.id.lowercased() == id.lowercased(), result.data.likes >= 0 else {
-                let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-                throw ClientError.message(body?["error"] as? String ?? "点赞未成功，请重试。")
-            }
-            if operation.delta < 0 { liked.remove(id) } else { liked.insert(id) }
-            pendingLikes.removeValue(forKey: id)
-            savePendingLikes()
-            if loading { likesUpdatedDuringRefresh[id] = result.data.likes }
-            if let index = photoIndices[id] { photos[index].likes = result.data.likes }
-        } catch { notice = error.localizedDescription }
+        var request = URLRequest(url: url, timeoutInterval: 60)
+        request.httpMethod = "PATCH"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["delta": operation.delta, "operationId": operation.id.uuidString])
+        let response = try? await URLSession.shared.data(for: request)
+        let status = (response?.1 as? HTTPURLResponse)?.statusCode
+        let outcome = likes.finish(id, status: status, data: response?.0)
+        update.needsConfirmation = likes.pending[id] != nil
+        update.pending = nil
+        savePendingLikes()
+        let action = operation.delta > 0 ? "点赞" : "取消点赞"
+        switch outcome {
+        case .confirmed(let count):
+            if loading { likesUpdatedDuringRefresh[id] = count }
+            if let index = photoIndices[id] { photos[index].likes = count }
+        case .rejected:
+            notice = status == 404 ? "作品已不可用，无法\(action)。" : "\(action)未成功，请刷新后重试。"
+        case .uncertain:
+            notice = "\(action)结果待确认。再次点按重试图标会确认同一次操作。"
+        }
     }
 }
 
@@ -431,21 +411,36 @@ enum ClientError: LocalizedError {
 
 @MainActor
 final class LocationStore: NSObject, ObservableObject, @MainActor CLLocationManagerDelegate {
-    @Published var location: CLLocation?
-    @Published var message: String?
+    @Published private(set) var location: CLLocation?
+    @Published private(set) var message: String?
     private let manager = CLLocationManager()
+    private var authorized: Bool {
+        [.authorizedAlways, .authorizedWhenInUse].contains(manager.authorizationStatus)
+    }
+    private func unavailable(_ reason: String) {
+        location = nil
+        message = reason
+    }
     override init() { super.init(); manager.delegate = self; manager.desiredAccuracy = kCLLocationAccuracyKilometer }
     func request() {
         switch manager.authorizationStatus {
-        case .notDetermined: manager.requestWhenInUseAuthorization()
+        case .notDetermined: location = nil; message = nil; manager.requestWhenInUseAuthorization()
         case .authorizedWhenInUse, .authorizedAlways: manager.requestLocation()
-        default: message = "未开启定位，暂按时间排列。可在系统设置中允许位置访问。"
+        default: unavailable("未开启定位，暂按时间排列。可在系统设置中允许位置访问。")
         }
     }
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        if [.authorizedAlways, .authorizedWhenInUse].contains(manager.authorizationStatus) { manager.requestLocation() }
-        else if [.denied, .restricted].contains(manager.authorizationStatus) { message = "未开启定位，暂按时间排列。" }
+        if authorized { message = nil; manager.requestLocation() }
+        else { unavailable("未开启定位，暂按时间排列。") }
     }
-    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) { location = locations.last; message = nil }
-    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) { message = "暂时无法定位，按时间排列。" }
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard authorized else { unavailable("未开启定位，暂按时间排列。"); return }
+        guard let fix = locations.last, fix.horizontalAccuracy >= 0,
+              CLLocationCoordinate2DIsValid(fix.coordinate) else { unavailable("暂时无法定位，按时间排列。"); return }
+        location = fix
+        message = nil
+    }
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        unavailable(authorized ? "暂时无法定位，按时间排列。" : "未开启定位，暂按时间排列。")
+    }
 }

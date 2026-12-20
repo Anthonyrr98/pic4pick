@@ -13,17 +13,35 @@ import Foundation
         let legacy = GalleryCache(source: "gallery", fetchedAt: initial, photos: [photo])
         try JSONEncoder().encode(legacy).write(to: url)
         var disk = GalleryDiskCache(url: url)
-        precondition(disk.load(source: "gallery")?.fetchedAt == initial)
+        let legacyLoaded = disk.load(source: "gallery")
+        precondition(legacyLoaded?.fetchedAt == initial && legacyLoaded?.revision == nil && legacyLoaded?.catalogRevision == nil)
 
-        disk.save(legacy)
+        let revision = UUID()
+        disk.save(GalleryCache(source: "gallery", fetchedAt: initial, photos: [photo], revision: revision))
         let original = try Data(contentsOf: url)
-        disk.save(GalleryCache(source: "gallery", fetchedAt: later, photos: [photo]))
+        disk.save(GalleryCache(source: "gallery", fetchedAt: later, photos: [photo], revision: revision))
         let unchanged = try Data(contentsOf: url)
         precondition(unchanged == original)
 
         var reopened = GalleryDiskCache(url: url)
         precondition(reopened.load(source: "other") == nil)
-        precondition(reopened.load(source: "gallery")?.fetchedAt == later)
+        let unchangedSnapshot = reopened.load(source: "gallery")
+        precondition(unchangedSnapshot?.fetchedAt == later && unchangedSnapshot?.revision == revision)
+
+        // Identical photos must still replace the old revision on disk.
+        let nextRevision = UUID()
+        reopened.save(GalleryCache(source: "gallery", fetchedAt: later, photos: [photo], revision: nextRevision))
+        precondition(reopened.load(source: "gallery")?.revision == nextRevision)
+
+        // Upgrading an existing server adds a second token without changing the first.
+        let catalog = UUID()
+        reopened.save(GalleryCache(source: "gallery", fetchedAt: later, photos: [photo],
+            revision: nextRevision, catalogRevision: catalog))
+        let confirmed = later.addingTimeInterval(30)
+        reopened.save(GalleryCache(source: "gallery", fetchedAt: confirmed, photos: [photo],
+            revision: nextRevision, catalogRevision: catalog))
+        let upgraded = reopened.load(source: "gallery")
+        precondition(upgraded?.catalogRevision == catalog && upgraded?.fetchedAt == confirmed)
 
         // A sidecar for the previous snapshot cannot extend a replacement snapshot.
         let replacementTime = later.addingTimeInterval(-10)

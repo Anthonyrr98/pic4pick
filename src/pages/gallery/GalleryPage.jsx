@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { flushSync } from 'react-dom';
 import '../../App.css';
 import './galleryBackdrop.css';
 import './photoLightbox.css';
@@ -20,6 +21,7 @@ import { handleError, safeSync, ErrorType } from '../../utils/errorHandler';
 import { calculateDistance, decimalToDMS } from './utils/geoUtils';
 import { getShotTimeInfo } from './utils/timeUtils';
 import { createRandomOrder, filterAndSortPhotos } from './utils/photoFilterUtils';
+import { getLightboxImageSource, preloadLightboxNeighbors } from './utils/lightboxImage';
 import { usePhotoData, useLikePhoto } from './hooks/usePhotoData';
 import { useExifData, useBrowserLocation, useAltitudeFromCoords } from './hooks/useExifAndLocation';
 import { preloadConfiguredMap } from '../../utils/amapLoader';
@@ -30,12 +32,13 @@ import {
   getDirectMediaUrl,
   getOriginalMediaUrl,
   getPreviewMediaFallbackUrls,
-  getPreviewMediaSrcSet,
   getPreviewMediaUrl,
 } from '../../utils/urlUtils';
 import { TabStrip } from './components/TabStrip';
 import { PhotoGrid } from './components/PhotoGrid';
-import { FilmControlFrame, FilmFrameEdges, filmFrameOrientation, getFilmFrameStock } from './components/FilmFrame';
+import { FilmControlFrame, decodeFilmFrame, filmFrameOrientation,
+  getFilmFrameStock, preloadFilmArtwork } from './components/FilmFrame';
+import { LightboxPanel, LightboxNeighbor, LightboxWatermark } from './components/LightboxPrint';
 import { LocationPanel } from './components/LocationPanel';
 import { ThemeSwitcher } from '../../themes/ThemeSwitcher';
 import { useTheme } from '../../themes/ThemeContext';
@@ -69,20 +72,11 @@ const ExploreView = lazy(() =>
   loadExploreView().then((module) => ({ default: module.ExploreView }))
 );
 
-const LIGHTBOX_IMAGE_WIDTHS = [1080, 1600, 2000, 2400];
-const LIGHTBOX_IMAGE_SIZES = '(max-width: 768px) calc(100vw - 24px), calc(100vw - 48px)';
 const LIGHTBOX_IMAGE_FALLBACKS = [
   { width: 2000, quality: 92 },
   { width: 1600, quality: 90 },
   { width: 1080, quality: 88, format: false },
 ];
-
-const getLightboxPreloadWidth = () => {
-  if (typeof window === 'undefined') return 2000;
-  if (window.innerWidth <= 768) return 1080;
-  if (window.innerWidth <= 1200) return 1600;
-  return window.devicePixelRatio > 1 ? 2400 : 2000;
-};
 
 const formatSyncTime = (timestamp) => {
   if (!timestamp) return '';
@@ -159,8 +153,10 @@ export function GalleryPage() {
   const [lightboxPhoto, setLightboxPhoto] = useState(null);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [showPhotoDetails, setShowPhotoDetails] = useState(false);
-  const [isLightboxPortrait, setIsLightboxPortrait] = useState(false);
-  const [lightboxAspectRatio, setLightboxAspectRatio] = useState(null);
+  // Navigation may run ahead of the pixels on screen, especially on slow connections.
+  const [visiblePreview, setVisiblePreview] = useState(null);
+  const lightboxAspectRatio = visiblePreview?.aspect ?? null;
+  const isLightboxPortrait = filmFrameOrientation(lightboxAspectRatio) === 'portrait';
   const [lightboxPreviewFailed, setLightboxPreviewFailed] = useState(false);
   const lightboxRef = useRef(null);
   const lightboxSourceRef = useRef(null);
@@ -168,9 +164,11 @@ export function GalleryPage() {
   const lightboxImageRef = useRef(null);
   const lightboxMediaRef = useRef(null);
   const lightboxTrackRef = useRef(null);
+  const neighborImages = useRef(new Map());
   const spatialCanvasRef = useRef(null);
   const finishLightboxClose = useCallback(() => {
     setLightboxPhoto(null);
+    setVisiblePreview(null);
     lightboxSourceRef.current = null;
     window.requestAnimationFrame(() => {
       if (lightboxRef.current && !lightboxRef.current.classList.contains('active')) {
@@ -180,7 +178,7 @@ export function GalleryPage() {
   }, []);
   const lightboxPresent = useAnimatedPresence(lightboxOpen, lightboxRef, { onExited: finishLightboxClose });
   const spatialScene = useSpatialScene(lightboxOpen ? lightboxPhoto?.id : null, lightboxImageRef, lightboxMediaRef, spatialCanvasRef);
-  const isFilmPortrait = isFilmSection && filmFrameOrientation(lightboxAspectRatio) === 'portrait' && !lightboxPreviewFailed;
+  const isFilmPortrait = isFilmSection && isLightboxPortrait && !lightboxPreviewFailed;
 
   // 鈹€鈹€ 鍝佺墝鐘舵€?
   const [brandLogo, setBrandLogo] = useState(() => getStoredBrandLogo());
@@ -191,38 +189,13 @@ export function GalleryPage() {
   // 鈹€鈹€ 鍙戠幇瑙嗗浘闈㈡澘鐘舵€?
   const [locationPanel, setLocationPanel] = useState(null);
 
-  // Cache invalidation can temporarily clear the list. Only a replacement
-  // snapshot can tell us that an open photo has actually been unpublished.
-  useLayoutEffect(() => {
-    if (lastPhotoDataLoadedAt == null || (!lightboxPhoto && !locationPanel)) return;
-    const current = new Map(allPhotos.map(photo => [photo.id, photo]));
-    if (lightboxPhoto) {
-      const next = current.get(lightboxPhoto.id);
-      if (!next) {
-        setShowPhotoDetails(false);
-        setLightboxOpen(false);
-        setLightboxPhoto(null);
-        lightboxSourceRef.current = null;
-      } else if (next !== lightboxPhoto) {
-        if (next.image !== lightboxPhoto.image || next.thumbnail !== lightboxPhoto.thumbnail) {
-          setLightboxPreviewFailed(false);
-        }
-        setLightboxPhoto(next);
-      }
-    }
-    if (locationPanel?.photos.some(photo => current.get(photo.id) !== photo)) {
-      const photos = locationPanel.photos.map(photo => current.get(photo.id)).filter(Boolean);
-      setLocationPanel(photos.length ? { ...locationPanel, photos } : null);
-    }
-  }, [allPhotos, lastPhotoDataLoadedAt, lightboxPhoto, locationPanel]);
-
   // 鈹€鈹€ 鍒嗛〉
   const [displayedCount, setDisplayedCount] = useState(12);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const loadMoreRef = useRef(null);
-  const changeFilter = useCallback(filter => {
+  const changeFilter = useCallback((filter, animate = true) => {
     if (filter === activeFilter) return;
-    prepareLayoutRef.current?.(filter);
+    prepareLayoutRef.current?.(filter, animate);
     // Commit the new filter and its first page together, before Flip measures.
     setDisplayedCount(12);
     setRandomOrder(filter === 'random' && allPhotos.length ? createRandomOrder(allPhotos) : null);
@@ -236,6 +209,11 @@ export function GalleryPage() {
   }, [activeFilter, randomOrder, allPhotos]);
 
   const { browserLocation, requestLocation, locationStatus } = useBrowserLocation();
+  const handleFilmIntent = useCallback(() => {
+    if (activeFilter === 'film') return;
+    const firstPage = filterAndSortPhotos(allPhotos, 'film', null, calculateDistance).slice(0, 12);
+    preloadFilmArtwork(firstPage.map(photo => getFilmStockFromPhoto(photo)));
+  }, [activeFilter, allPhotos]);
   const { data: exifData, ready: exifReady } = useExifData(showPhotoDetails ? lightboxPhoto : null);
   const geoLat = exifData?.latitude ?? lightboxPhoto?.latitude ?? null;
   const geoLon = exifData?.longitude ?? lightboxPhoto?.longitude ?? null;
@@ -293,7 +271,8 @@ export function GalleryPage() {
     : `${filteredPhotos.length} / ${allPhotos.length} 张作品`;
   const gallerySyncText = lastPhotoDataLoadedAt ? `更新于 ${formatSyncTime(lastPhotoDataLoadedAt)}` : '';
   const lightboxFilmStock = lightboxPhoto ? getFilmStockFromPhoto(lightboxPhoto) : '';
-  const lightboxFrameStock = isFilmSection ? getFilmFrameStock(lightboxFilmStock) : '';
+  const visibleFilmStock = lightboxPreviewFailed ? lightboxFilmStock : visiblePreview?.filmStock ?? '';
+  const lightboxFrameStock = isFilmSection ? getFilmFrameStock(visibleFilmStock) : '';
   const lightboxFilmStockArtwork = isFilmSection && /^fuji\s+c200$/i.test(lightboxFilmStock)
     ? '/images/film-stocks/fuji-c200.png'
     : '';
@@ -303,24 +282,87 @@ export function GalleryPage() {
   const lightboxShotInfo = lightboxPhoto
     ? getShotTimeInfo(lightboxPhoto.shotDate || lightboxPhoto.shot_date)
     : null;
-  const lightboxVisualSrc = lightboxPhoto
-    ? getPreviewMediaUrl(lightboxPhoto, { width: 2000, quality: 94, preferOriginal: true })
-    : '';
-  const lightboxVisualSrcSet = lightboxPhoto
-    ? getPreviewMediaSrcSet(lightboxPhoto, LIGHTBOX_IMAGE_WIDTHS, { quality: 94, preferOriginal: true })
-    : '';
+  const lightboxImageSource = useMemo(
+    () => getLightboxImageSource(lightboxPhoto, isFilmSection),
+    [lightboxPhoto, isFilmSection]
+  );
+  const lightboxVisualSrc = lightboxImageSource.src;
   const lightboxFallbackUrls = lightboxPhoto
     ? [
         ...getPreviewMediaFallbackUrls(lightboxPhoto, LIGHTBOX_IMAGE_FALLBACKS),
         getOriginalMediaUrl(lightboxPhoto),
       ].filter(Boolean)
     : [];
+  const prepareFilmFrame = useCallback(async aspect => {
+    // Bound the extra wait for decorative artwork even if a CDN request stalls.
+    let timeout;
+    try {
+      await Promise.race([
+        decodeFilmFrame(lightboxFilmStock, aspect),
+        new Promise(resolve => { timeout = setTimeout(resolve, 250); }),
+      ]);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }, [lightboxFilmStock]);
   const prepareLightboxSwitch = useLightboxImageMotion(lightboxPhoto?.id, lightboxVisualSrc,
-    lightboxPreviewFailed, lightboxImageRef, lightboxTrackRef, lightboxOpen, lightboxSourceRef);
+    lightboxPreviewFailed, lightboxImageRef, lightboxTrackRef, lightboxOpen, lightboxSourceRef, {
+      exiting: lightboxPresent && !lightboxOpen,
+      prepareFrame: isFilmSection ? prepareFilmFrame : undefined,
+      onReady: aspect => {
+        const id = lightboxPhoto.id;
+        const changedFrame = isFilmSection && getFilmFrameStock(lightboxFilmStock) !== lightboxFrameStock;
+        const changedSize = lightboxAspectRatio && Math.abs(lightboxAspectRatio - aspect) > 0.001;
+        // Commit geometry and the stock before GSAP replaces the outgoing image.
+        if (visiblePreview?.id !== id || lightboxAspectRatio !== aspect || visibleFilmStock !== lightboxFilmStock) {
+          flushSync(() => setVisiblePreview({ id, aspect, filmStock: lightboxFilmStock }));
+        }
+        return changedFrame || changedSize;
+      },
+    });
   const returnToLightboxSource = useLightboxSharedMotion({
     rootRef: lightboxRef, mediaRef: lightboxMediaRef, imageRef: lightboxImageRef,
     sourceRef: lightboxSourceRef, photoId: lightboxPhoto?.id, present: lightboxPresent, failed: lightboxPreviewFailed,
   });
+
+  // Cache invalidation can temporarily clear the list. Only a replacement
+  // snapshot can tell us that an open photo has actually been unpublished.
+  useLayoutEffect(() => {
+    if (lastPhotoDataLoadedAt == null || (!lightboxPhoto && !locationPanel)) return;
+    const current = new Map(allPhotos.map(photo => [photo.id, photo]));
+    if (lightboxPhoto) {
+      const next = current.get(lightboxPhoto.id);
+      if (!next) {
+        setShowPhotoDetails(false);
+        setLightboxOpen(false);
+        setLightboxPhoto(null);
+        setVisiblePreview(null);
+        lightboxSourceRef.current = null;
+      } else if (next !== lightboxPhoto) {
+        // A replacement upload can reuse the ID. Keep the previous print
+        // until the new source decodes, just like a normal navigation.
+        if (getLightboxImageSource(next, isFilmSection).src !== lightboxVisualSrc) {
+          prepareLightboxSwitch(0);
+          lightboxSourceRef.current = null;
+          setLightboxPreviewFailed(false);
+        } else {
+          if (next.thumbnail !== lightboxPhoto.thumbnail || next.preview !== lightboxPhoto.preview) {
+            setLightboxPreviewFailed(false);
+          }
+          const filmStock = getFilmStockFromPhoto(next);
+          if (filmStock !== lightboxFilmStock) {
+            setVisiblePreview(prev => prev?.id === next.id ? { ...prev, filmStock } : prev);
+          }
+        }
+        setLightboxPhoto(next);
+      }
+    }
+    if (locationPanel?.photos.some(photo => current.get(photo.id) !== photo)) {
+      const photos = locationPanel.photos.map(photo => current.get(photo.id)).filter(Boolean);
+      setLocationPanel(photos.length ? { ...locationPanel, photos } : null);
+    }
+  }, [allPhotos, lastPhotoDataLoadedAt, lightboxPhoto, locationPanel, lightboxVisualSrc,
+    isFilmSection, lightboxFilmStock, prepareLightboxSwitch]);
 
   // 鈹€鈹€ 鍦扮悊淇℃伅锛圠ightbox 鐢級
   const getGeoInfo = useMemo(() => {
@@ -375,14 +417,11 @@ export function GalleryPage() {
   }, [isLoadingMore, displayedCount, filteredPhotos.length]);
 
   const openLightboxPhoto = useCallback((photo, card) => {
-    const source = activeView === 'gallery-view' && !isFilmSection && card
-      ? captureLightboxSource(card, photo.id)
-      : null;
+    const source = captureLightboxSource(card, photo.id, activeView === 'gallery-view' && !isFilmSection);
     lightboxReturnFocusRef.current = document.activeElement;
     setShowPhotoDetails(false);
     lightboxSourceRef.current = source;
-    setLightboxAspectRatio(source?.aspect ?? null);
-    setIsLightboxPortrait(Boolean(source && source.aspect < 1));
+    setVisiblePreview({ id: photo.id, aspect: source?.aspect ?? null, filmStock: getFilmStockFromPhoto(photo) });
     setLightboxPreviewFailed(false);
     setLightboxPhoto(photo);
     setLightboxOpen(true);
@@ -394,20 +433,36 @@ export function GalleryPage() {
     setLightboxOpen(false);
   }, [returnToLightboxSource]);
 
-  const goToAdjacentLightboxPhoto = useCallback((direction, dragX = 0) => {
+  const goToAdjacentLightboxPhoto = useCallback((direction, dragX = 0, preview = null) => {
     if (!canNavigateLightbox || !lightboxOpen) return;
     const nextIndex = (lightboxIndex + direction + lightboxSequence.length) % lightboxSequence.length;
     const nextPhoto = lightboxSequence[nextIndex];
     if (!nextPhoto) return;
-    prepareLightboxSwitch(direction, dragX);
-    lightboxSourceRef.current = null;
+    const arrived = preview?.photoId === nextPhoto.id;
+    prepareLightboxSwitch(direction, dragX, arrived);
+    lightboxSourceRef.current = arrived ? preview : null;
+    if (arrived) setVisiblePreview({ id: nextPhoto.id, aspect: preview.aspect, filmStock: preview.filmStock });
     setShowPhotoDetails(false);
     setLightboxPreviewFailed(false);
     setLightboxPhoto(nextPhoto);
   }, [canNavigateLightbox, lightboxOpen, lightboxIndex, lightboxSequence, prepareLightboxSwitch]);
 
-  useLightboxSwipe(lightboxMediaRef, lightboxOpen && lightboxPresent && canNavigateLightbox
-    && !showPhotoDetails && !spatialScene.ready, lightboxPhoto?.id, goToAdjacentLightboxPhoto);
+  const neighbor = useLightboxSwipe(lightboxMediaRef, {
+    enabled: lightboxPresent && !showPhotoDetails && !spatialScene.ready,
+    photoId: lightboxPhoto?.id,
+    canNavigate: canNavigateLightbox,
+    onSwitch: goToAdjacentLightboxPhoto,
+    onDismiss: closeLightbox,
+    getNeighbor: direction => {
+      const photo = direction > 0 ? nextLightboxPhoto : previousLightboxPhoto;
+      if (!photo) return null;
+      const image = neighborImages.current.get(getLightboxImageSource(photo, isFilmSection).src);
+      // In data saver mode we can still reuse a thumbnail already in the grid.
+      const thumbnail = !(image?.complete && image.naturalWidth) && activeView === 'gallery-view'
+        ? shellRef.current.querySelector(`.photo-card[data-photo-id="${CSS.escape(String(photo.id))}"] img.loaded`) : null;
+      return { photoId: photo.id, filmStock: getFilmStockFromPhoto(photo), image: thumbnail || image };
+    },
+  });
 
   const openPhotoDetails = useCallback(() => {
     setShowPhotoDetails(true);
@@ -507,24 +562,9 @@ export function GalleryPage() {
   }, [closeLightbox, goToAdjacentLightboxPhoto, lightboxPhoto, showPhotoDetails]);
 
   useEffect(() => {
-    if (!lightboxPhoto || !canNavigateLightbox) return;
-
-    const preloadWidth = getLightboxPreloadWidth();
-    [previousLightboxPhoto, nextLightboxPhoto]
-      .filter(Boolean)
-      .map((photo) => getPreviewMediaUrl(photo, {
-        width: preloadWidth,
-        quality: 92,
-        preferOriginal: true,
-      }))
-      .filter(Boolean)
-      .forEach((src) => {
-        const img = new Image();
-        img.decoding = 'async';
-        img.referrerPolicy = 'no-referrer';
-        img.src = src;
-      });
-  }, [canNavigateLightbox, lightboxPhoto, nextLightboxPhoto, previousLightboxPhoto]);
+    if (!lightboxOpen || !canNavigateLightbox) return;
+    return preloadLightboxNeighbors([previousLightboxPhoto, nextLightboxPhoto], isFilmSection, neighborImages.current);
+  }, [lightboxOpen, canNavigateLightbox, previousLightboxPhoto, nextLightboxPhoto, isFilmSection]);
 
   useEffect(() => {
     const loadMoreNode = loadMoreRef.current;
@@ -661,7 +701,7 @@ export function GalleryPage() {
         )}
 
         <section id="gallery-view" data-view-screen="gallery-view" className={`screen ${activeView === 'gallery-view' ? 'active' : ''}`}>
-          <TabStrip activeFilter={activeFilter} onFilterChange={changeFilter} />
+          <TabStrip activeFilter={activeFilter} onFilterChange={changeFilter} onFilmIntent={handleFilmIntent} />
           <div className="gallery-status-row" aria-live="polite">
             <span className="gallery-count">{galleryStatusText}</span>
             {gallerySyncText && (
@@ -733,20 +773,11 @@ export function GalleryPage() {
           if (e.target === e.currentTarget) closeLightbox();
         }}
       >
-        <div
-          className={`lightbox-panel lightbox-panel--photo-only${isFilmSection ? ' lightbox-panel--film' : ''}${isFilmPortrait ? ' lightbox-panel--film-portrait' : ''}${lightboxFrameStock ? ` lightbox-panel--${lightboxFrameStock}` : ''}`}
-          style={{
-            '--lightbox-aspect-ratio': lightboxAspectRatio || undefined,
-          }}
+        <LightboxPanel
+          film={isFilmSection} portrait={isFilmPortrait} stock={visibleFilmStock}
+          aspect={lightboxAspectRatio} showFrame={lightboxPresent && lightboxPhoto}
           onClick={(e) => e.stopPropagation()}
         >
-          {isFilmSection && (
-            <div className="lightbox-film-frame" aria-hidden="true">
-              <FilmFrameEdges orientation={isFilmPortrait ? 'portrait' : 'landscape'}
-                filmStock={lightboxFilmStock}
-                repeatHorizontal={!isFilmPortrait} repeatVertical={isFilmPortrait} />
-            </div>
-          )}
           {lightboxPhoto && <h2 id="lightbox-title" className="lightbox-accessible-title">{lightboxPhoto.title || '未命名照片'}</h2>}
           <div className="lightbox-actions">
             {lightboxPhoto && (
@@ -758,7 +789,7 @@ export function GalleryPage() {
                   </svg>
                   <span>基本参数</span>
                 </button>
-                <SpatialSceneControls scene={spatialScene} disabled={lightboxPreviewFailed || !lightboxAspectRatio} />
+                <SpatialSceneControls scene={spatialScene} disabled={lightboxPreviewFailed || !lightboxAspectRatio || visiblePreview?.id !== lightboxPhoto.id} />
                 <button className="lightbox-download" aria-label="下载原图" title="下载原图" onClick={handleDownloadOriginal}>
                   <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
                     <path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" />
@@ -808,20 +839,14 @@ export function GalleryPage() {
                 {lightboxPhoto && lightboxVisualSrc && !lightboxPreviewFailed ? (
                   <img
                     ref={lightboxImageRef}
-                    key={lightboxPhoto.id}
-                    src={lightboxVisualSrc}
-                    srcSet={lightboxVisualSrcSet || undefined}
-                    sizes={lightboxVisualSrcSet ? (isFilmSection ? '100vw' : LIGHTBOX_IMAGE_SIZES) : undefined}
+                    key={`${lightboxPhoto.id}:${lightboxVisualSrc}`}
+                    {...lightboxImageSource}
                     alt={lightboxPhoto.title}
                     loading="eager"
                     fetchPriority="high"
-                    decoding="async"
-                    referrerPolicy="no-referrer"
                     onLoad={(e) => {
                       const img = e.currentTarget;
                       delete img.dataset.previewFallbackIndex;
-                      setIsLightboxPortrait(img.naturalHeight > img.naturalWidth);
-                      setLightboxAspectRatio(img.naturalWidth / img.naturalHeight);
                     }}
                     onError={(e) => {
                       if (advanceImageFallback(e.currentTarget, lightboxFallbackUrls)) return;
@@ -837,11 +862,7 @@ export function GalleryPage() {
                 ) : (
                   <div className="lightbox-media-fallback">预览图暂不可用</div>
                 )}
-                {lightboxPhoto && lightboxVisualSrc && !lightboxPreviewFailed && (
-                  <span className="lightbox-watermark-frame" aria-hidden="true">
-                    <span className="lightbox-watermark" />
-                  </span>
-                )}
+                {lightboxPhoto && lightboxVisualSrc && !lightboxPreviewFailed && <LightboxWatermark />}
               </div>
               {lightboxPhoto && (
                 <canvas ref={spatialCanvasRef} className={`spatial-scene-canvas ${spatialScene.ready ? 'is-ready' : ''}`} aria-hidden="true" />
@@ -850,8 +871,9 @@ export function GalleryPage() {
             </div>
 
           </div>
-        </div>
+        </LightboxPanel>
 
+        {neighbor && <LightboxNeighbor key={neighbor.direction} preview={neighbor} film={isFilmSection} />}
         {lightboxPhoto && (
           <PhotoDetailsSheet open={showPhotoDetails} photo={lightboxPhoto} geoInfo={getGeoInfo} address={photoAddress}
             shotInfo={lightboxShotInfo} filmStock={lightboxFilmStock} isFilm={isFilmSection}

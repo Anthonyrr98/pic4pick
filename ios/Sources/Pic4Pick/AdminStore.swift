@@ -127,9 +127,14 @@ final class AdminStore: ObservableObject {
                 }
             }
             if completed > 0 { self.revision += 1 }
-            do { try await self.readPhotos() } catch { self.message = "操作已提交，列表刷新失败，请重试。" }
-            self.message = "完成 \(completed) 项" + (failures > 0 ? "，失败 \(failures) 项，可重新选择重试。" : "。")
+            let summary = "完成 \(completed) 项" + (failures > 0 ? "，失败 \(failures) 项，可重新选择重试。" : "。")
                 + (pending > 0 ? "\(pending) 项云端图片清理等待后台重试。" : "")
+            do {
+                try await self.readPhotos()
+                self.message = summary
+            } catch {
+                self.message = summary + "列表更新失败，请下拉刷新。"
+            }
         }
     }
 

@@ -43,7 +43,7 @@ interface PhotoGridProps {
   filmFrames?: boolean;
   isActive?: boolean;
   filterKey?: string;
-  prepareLayoutRef?: React.MutableRefObject<((nextFilter: string) => void) | null>;
+  prepareLayoutRef?: React.MutableRefObject<((nextFilter: string, animate?: boolean) => void) | null>;
 }
 
 interface PhotoCardProps {

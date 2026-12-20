@@ -19,25 +19,33 @@ final class SpatialSceneModel: ObservableObject {
     @Published private(set) var message = ""
     @Published var tiltEnabled = true
     @Published private(set) var calibration = 0
-    private var selectedID: String?
     private var generation = 0
-    private var prefetchTask: Task<SpatialDepth?, Error>?
+    private let depthPrefetch = SpatialDepthPrefetch()
     private var loadTask: Task<Void, Never>?
     private static let logger = Logger(subsystem: "com.rlzhao.pic4pick", category: "Spatial")
 
+    private static var canPrefetch: Bool {
+        let power = ProcessInfo.processInfo
+        return !power.isLowPowerModeEnabled && power.thermalState != .serious && power.thermalState != .critical
+    }
+
+    func updatePrefetchPolicy() {
+        if !loading && !Self.canPrefetch { depthPrefetch.cancel() }
+    }
+
     func select(_ photoID: String?, client: SpatialDepthClient?, prefetch: Bool) {
         stop()
-        selectedID = photoID
-        guard prefetch, let photoID, let client, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
-        prefetchTask = Task {
-            try await Task.sleep(for: .milliseconds(800))
+        guard prefetch, let photoID, let client, Self.canPrefetch else { return }
+        depthPrefetch.schedule(for: photoID) {
+            guard await Self.canPrefetch else { return nil }
             return try await client.depth(photoID: photoID, poll: false)
         }
     }
 
     func stop() {
+        if content != nil || loading { GalleryMetrics.event("SpatialStop") }
         generation += 1
-        prefetchTask?.cancel(); prefetchTask = nil
+        depthPrefetch.cancel()
         loadTask?.cancel(); loadTask = nil
         content = nil; loading = false; message = ""
     }
@@ -49,8 +57,9 @@ final class SpatialSceneModel: ObservableObject {
         guard let config, let client else { message = "空间场景需要连接云端图库。"; return }
         guard MTLCreateSystemDefaultDevice() != nil else { message = "当前设备暂不支持空间场景。"; return }
         generation += 1
+        GalleryMetrics.event("SpatialStart")
         let token = generation
-        let prepared = selectedID == photo.id ? prefetchTask : nil
+        let prepared = depthPrefetch.prepared(for: photo.id)
         loading = true; message = "正在读取空间照片…"
         loadTask = Task { [weak self] in
             guard let self else { return }
@@ -60,6 +69,7 @@ final class SpatialSceneModel: ObservableObject {
                 let depth: SpatialDepth
                 if let prepared, let cached = try? await prepared.value { depth = cached }
                 else {
+                    try Task.checkCancellation()
                     guard let loaded = try await client.depth(photoID: photo.id, poll: true, onPending: { [weak self] in
                         await self?.pending(token: token)
                     }) else { throw SpatialFailure.message("空间数据尚未准备好。") }
@@ -79,12 +89,12 @@ final class SpatialSceneModel: ObservableObject {
                     film: photo.isFilm, stock: photo.frameStock)
                 self.content = SpatialContent(photoID: photo.id, image: loadedImage, framedImage: framed, depth: depth,
                     photoRect: CGRect(x: insets.left, y: insets.top, width: loadedImage.size.width, height: loadedImage.size.height))
-                self.message = ""; self.loading = false; self.prefetchTask = nil
+                self.message = ""; self.loading = false; self.depthPrefetch.cancel()
                 Self.logger.info("Spatial assets ready")
             } catch {
                 guard !Task.isCancelled, self.generation == token else { return }
                 self.content = nil; self.loading = false; self.message = error.localizedDescription
-                self.prefetchTask = nil
+                self.depthPrefetch.cancel()
                 Self.logger.error("Spatial load failed (URLs omitted)")
             }
         }

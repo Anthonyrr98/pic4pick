@@ -70,7 +70,8 @@ try {
     assert.ok(await page.locator('.like-badge-burst').evaluateAll(elements => elements.every(e => getComputedStyle(e).opacity === '0')));
     assert.equal(await page.locator('.like-badge-heart svg').evaluate(e => getComputedStyle(e).animationName), 'none');
     await page.evaluate(() => window.p5.restore(false, 8));
-    await toggle(page);
+    if (mobile) await page.locator('.like-badge').tap();
+    else await toggle(page);
     await page.waitForFunction(() => document.querySelector('[data-like-animating]'));
     assert.equal(await page.locator('.like-badge').getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator('.like-badge-count').textContent(), '9');
@@ -78,6 +79,26 @@ try {
     await settled(page);
     assert.ok(await page.locator('.like-badge-burst, .like-badge-heart, .like-badge-count').evaluateAll(
       elements => elements.every(e => !e.style.transform && !e.style.opacity && !e.style.willChange)));
+    if (mobile) {
+      assert.equal(await page.locator('.like-badge').evaluate(el => new DOMMatrix(getComputedStyle(el).transform).m42), 0,
+        'A tap does not leave a hover lift on the button');
+    }
+    // Reverse on the same frame as the first press. A fresh fromTo would reset
+    // the scale at once even though the optimistic state is already correct.
+    const interruption = await page.evaluate(async () => {
+      const button = document.querySelector('.like-badge');
+      const scale = () => new DOMMatrix(getComputedStyle(button.querySelector('.like-badge-heart')).transform).m11;
+      button.click();
+      for (let i = 0; i < 20 && scale() >= 1; i++) await new Promise(requestAnimationFrame);
+      const before = scale();
+      button.click();
+      await Promise.resolve();
+      return { before, after: scale(), liked: button.getAttribute('aria-pressed') };
+    });
+    assert.equal(interruption.liked, 'true');
+    assert.ok(interruption.before < 1 && interruption.before >= 0.939);
+    assert.equal(interruption.after, interruption.before, 'Rapid reversal retains the current scale');
+    await settled(page);
     // Rapid toggle alternation settles exactly at the final business state.
     for (let i = 0; i < 5; i++) { await toggle(page); await page.waitForTimeout(25); }
     await settled(page);
@@ -167,13 +188,14 @@ try {
     localStorage.setItem('camarts_liked_photos', JSON.stringify(['p5-real']));
     localStorage.setItem('pic4pick_env_overrides', JSON.stringify({
       VITE_SUPABASE_URL: 'https://p5-data.invalid', VITE_SUPABASE_ANON_KEY: 'sb_publishable_fixture',
-      VITE_API_BASE_URL: 'https://p5-api.invalid', VITE_MAP_STYLE_PRESET: 'street',
+      VITE_API_BASE_URL: 'https://p5-api.invalid', VITE_MAP_STYLE_PRESET: 'street', VITE_MAPBOX_PUBLIC_TOKEN: 'disabled',
     }));
   });
   const photos = [{ id: 'p5-real', title: '西湖', status: 'approved', hidden: false, category: 'latest',
     location: '杭州', country: '中国', latitude: 30.25, longitude: 120.15, likes: 9,
     image_url: 'https://p5-images.invalid/lake.svg', created_at: '2026-10-01T00:00:00Z' }];
   const deltas = [];
+  await context.route('https://plausible.io/**', route => route.fulfill({ status: 204 }));
   await context.route('https://p5-data.invalid/**', route => route.fulfill({ json: [] }));
   await context.route('**/rest/v1/photos?**', route => route.fulfill({ json: photos }));
   await context.route('https://p5-api.invalid/**', route => {
@@ -189,7 +211,7 @@ try {
     '<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600"><path fill="#64897b" d="M0 0h900v600H0z"/></svg>' }));
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(baseUrl, { waitUntil: 'networkidle' });
+  await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
   await page.locator('.photo-card img.loaded').waitFor();
   assert.equal(await page.locator('[data-like-animating]').count(), 0);
   await page.locator('.photo-card').hover();

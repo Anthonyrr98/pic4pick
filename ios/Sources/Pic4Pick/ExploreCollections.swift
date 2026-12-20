@@ -50,22 +50,33 @@ struct CollectionPhotosView: View {
     let photoIDs: [String]
     var allowsSwipeBack = false
     @EnvironmentObject private var store: GalleryStore
+    @Environment(\.dismiss) private var dismiss
     @State private var selected: PhotoSelection?
     @State private var sourceScope = UUID()
-    private var photos: [Photo] {
-        photoIDs.compactMap { store.photo(withID: $0) }
-    }
     var body: some View {
+        let photos = photoIDs.compactMap { store.photo(withID: $0) }
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text(title).font(.system(.largeTitle, design: .serif))
                 Text("\(subtitle) · \(photos.count) 张作品").font(.subheadline).foregroundStyle(.secondary)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 145), spacing: 14)], spacing: 22) {
                     ForEach(photos) { photo in
-                        GalleryTile(photo: photo, filmMode: false, developmentID: nil) { selected = PhotoSelection(id: photo.id, photos: photos) }
+                        GalleryTile(photo: photo) {
+                            selected = PhotoSelection(photo: photo, photos: photos, returnLabel: "返回\(title)作品集")
+                        }
                     }
                 }
-                if photos.isEmpty { ContentUnavailableView("此处暂无公开作品", systemImage: "photo") }
+                if photos.isEmpty {
+                    if store.loading { ProgressView("正在加载作品…") }
+                    else {
+                        ContentUnavailableView {
+                            Label(store.error == nil ? "此处暂无公开作品" : "作品暂时无法加载", systemImage: "photo")
+                        } actions: {
+                            if store.error != nil { Button("重新加载") { Task { await store.refresh() } } }
+                            Button("返回") { dismiss() }
+                        }
+                    }
+                }
             }.padding(20)
                 .background {
                     if allowsSwipeBack { DiscoveryCollectionBackSwipe().frame(width: 0, height: 0) }
@@ -85,8 +96,7 @@ struct DiscoveryCollectionBackSwipe: View {
 
 struct GalleryTile: View {
     let photo: Photo
-    let filmMode: Bool
-    let developmentID: UUID?
+    var development: FilmDevelopment = .none
     var canInteract = true
     var onOpen: () -> Void
     @EnvironmentObject private var store: GalleryStore
@@ -98,7 +108,7 @@ struct GalleryTile: View {
     @ScaledMetric(relativeTo: .caption) private var locationSize: CGFloat = 11
 
     var body: some View {
-        if filmMode { filmCard }
+        if development != .none { filmCard }
         else { photographicCard }
     }
 
@@ -113,7 +123,7 @@ struct GalleryTile: View {
     private var filmCard: some View {
         // Film retains its complete composition and the stock-specific outer edges.
         Button(action: open) {
-            PhotoImage(photo: photo, config: store.config, developmentID: developmentID,
+            PhotoImage(photo: photo, config: store.config, development: development,
                 sourceToken: sourceToken)
                 .frame(maxWidth: .infinity).background(theme.surface)
         }.buttonStyle(GalleryPhotoButtonStyle()).accessibilityLabel("打开\(photo.displayTitle)")
@@ -175,12 +185,14 @@ struct GalleryTile: View {
 
     private var likeButton: some View {
         let state = store.likeState(for: photo)
+        let action = state.liked ? "取消点赞" : "点赞"
+        let label = store.isUpdatingLike(photo) ? "正在提交" : (state.needsConfirmation ? "重试确认\(action)" : action)
         return Button {
             guard canInteract else { return }
             if store.toggleLike(photo)?.liked == true && !reduceMotion { likeBounce += 1 }
         } label: {
             HStack(spacing: 5) {
-                Image(systemName: state.liked ? "heart.fill" : "heart")
+                Image(systemName: state.needsConfirmation ? "arrow.clockwise" : (state.liked ? "heart.fill" : "heart"))
                     .keyframeAnimator(initialValue: 1.0, trigger: likeBounce) { heart, scale in
                         heart.scaleEffect(CGFloat(scale))
                     } keyframes: { _ in
@@ -200,7 +212,7 @@ struct GalleryTile: View {
         // The store rejects duplicate taps while saving. Keep the button's
         // appearance stable so server confirmation cannot undim the heart.
         .buttonStyle(.plain)
-            .accessibilityLabel("\(state.liked ? "取消点赞" : "点赞")\(photo.displayTitle)，\(state.count) 次")
+            .accessibilityLabel("\(label)，\(photo.displayTitle)，\(state.count) 次")
     }
 }
 

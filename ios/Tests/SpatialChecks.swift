@@ -2,7 +2,7 @@ import Foundation
 
 @main
 struct SpatialChecks {
-    static func main() throws {
+    @MainActor static func main() async throws {
         func close(_ a: Double, _ b: Double, tolerance: Double = 0.00001) { precondition(abs(a - b) < tolerance, "\(a) != \(b)") }
         func progress(fps: Int) -> Double {
             var current = 0.0
@@ -22,6 +22,7 @@ struct SpatialChecks {
         precondition(SpatialMath.filtered(SIMD2(0.05, 0), previous: .zero) != nil)
         let flat = SpatialDepth(width: 128, height: 128, values: [UInt8](repeating: 128, count: 128 * 128))
         close(flat.strength, 0.85)
+        try await checkPrefetch(flat)
         let smooth = SpatialDepth(width: 128, height: 128, values: (0..<128 * 128).map { UInt8(($0 % 128) * 2) })
         let sharp = SpatialDepth(width: 128, height: 128, values: (0..<128 * 128).map { ($0 % 2) == 0 ? 0 : 255 })
         precondition(smooth.strength > sharp.strength && sharp.strength >= 0.75 && smooth.strength <= 1)
@@ -50,5 +51,31 @@ struct SpatialChecks {
             print("线上景深元数据解析通过：\(rows.count) 张。")
         }
         print("通过：运动平滑、长帧保护、横竖屏姿态、抖动过滤、自动幅度、静态边框、景深版本与尺寸校验。")
+    }
+
+    @MainActor private static func checkPrefetch(_ depth: SpatialDepth) async throws {
+        let prefetch = SpatialDepthPrefetch()
+        prefetch.schedule(for: "first", after: .seconds(60)) {
+            preconditionFailure("A manual request should cancel the delayed fetch")
+        }
+        precondition(prefetch.prepared(for: "first") == nil)
+
+        let gate = AsyncStream<Void>.makeStream()
+        await withCheckedContinuation { (started: CheckedContinuation<Void, Never>) in
+            prefetch.schedule(for: "second", after: .zero) {
+                started.resume()
+                for await _ in gate.stream {}
+                try Task.checkCancellation()
+                return depth
+            }
+        }
+        guard let request = prefetch.prepared(for: "second") else { preconditionFailure("Missing in-flight depth") }
+        precondition(prefetch.prepared(for: "second") == request)
+        gate.continuation.finish()
+        let result = try await request.value
+        precondition(result?.values == depth.values)
+        precondition(prefetch.prepared(for: "second") == request)
+        precondition(prefetch.prepared(for: "other") == nil)
+        precondition(prefetch.prepared(for: "second") == nil)
     }
 }

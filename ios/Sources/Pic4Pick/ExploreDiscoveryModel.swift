@@ -13,10 +13,17 @@ struct ExplorePlace: Identifiable, Sendable {
         return latitude.isFinite && longitude.isFinite && abs(latitude) <= 90 && abs(longitude) <= 180
     }
 
-    func matches(_ query: String) -> Bool {
-        let words = query.split(whereSeparator: \.isWhitespace)
-        let text = title + " " + subtitle
-        return words.allSatisfy { text.localizedStandardContains(String($0)) }
+}
+
+struct NearbySelection {
+    let locationCount: Int
+    let photoIDs: [String]
+
+    init(groups: [[String]], isPublic: (String) -> Bool) {
+        locationCount = groups.count
+        var seen = Set<String>()
+        // The map caps locations, not works. Preserve distance and album order.
+        photoIDs = groups.joined().filter { seen.insert($0).inserted && isPublic($0) }
     }
 }
 
@@ -24,7 +31,7 @@ struct ExploreDiscoveryIndex {
     let places: [ExplorePlace]
     let featured: [ExplorePlace]
     private let photos: [String: Photo]
-    private let searchablePlaces: [ExplorePlace]
+    private let searchablePlaces: [(place: ExplorePlace, text: String)]
     private let covers: [String: Photo]
 
     init(places: [ExplorePlace], photos: [Photo], additionalSearchPlaces: [ExplorePlace] = []) {
@@ -34,11 +41,13 @@ struct ExploreDiscoveryIndex {
         let cities = places.filter { seen.insert($0.id).inserted }
         self.places = cities
         let searchablePlaces = cities + additionalSearchPlaces.filter { seen.insert($0.id).inserted }
-        self.searchablePlaces = searchablePlaces
         let covers = Dictionary(uniqueKeysWithValues: searchablePlaces.compactMap { place in
             Self.cover(for: place.photoIDs, in: publicPhotos).map { (place.id, $0) }
         })
         self.covers = covers
+        self.searchablePlaces = searchablePlaces.compactMap { place in
+            covers[place.id] == nil ? nil : (place, place.title + " " + place.subtitle)
+        }
         featured = cities.compactMap { place in
             covers[place.id].map { (place: place, rating: $0.displayRating) }
         }.sorted { a, b in
@@ -67,7 +76,8 @@ struct ExploreDiscoveryIndex {
     }
 
     func results(for query: String) -> [ExplorePlace] {
-        searchablePlaces.filter { covers[$0.id] != nil && $0.matches(query) }
+        let search = SearchQuery(query)
+        return searchablePlaces.compactMap { search.matches($0.text) ? $0.place : nil }
     }
 }
 
@@ -117,10 +127,13 @@ struct ExplorePanelLayout {
     let middle: Double
     let expanded: Double
 
-    init(availableHeight: Double, topInset: Double = 0, bottomInset: Double = 0, mapControlHeight: Double = 24) {
+    init(availableHeight: Double, topInset: Double = 0, bottomInset: Double = 0, mapControlHeight: Double = 24,
+         searchRow: Double = searchRowHeight) {
         let height = max(0, availableHeight.isFinite ? availableHeight : 0)
         let fullHeight = height + topInset + bottomInset
-        collapsed = min(height * 0.48 + bottomInset, max(172, fullHeight * 0.24))
+        let standard = min(height * 0.48 + bottomInset, max(172, fullHeight * 0.24))
+        let extra = max(0, searchRow - Self.searchRowHeight)
+        collapsed = min(fullHeight, standard + extra)
         let mapClearance = max(topInset + mapControlHeight, fullHeight * 0.082)
         expanded = max(collapsed, fullHeight - mapClearance)
         middle = min(expanded, max(collapsed, fullHeight * 0.632))

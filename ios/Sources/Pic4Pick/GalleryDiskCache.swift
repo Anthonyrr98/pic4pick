@@ -4,6 +4,8 @@ struct GalleryCache: Codable, Sendable {
     let source: String
     let fetchedAt: Date
     let photos: [Photo]
+    var revision: UUID? = nil
+    var catalogRevision: UUID? = nil
     var snapshotID: UUID? = nil
 }
 
@@ -29,7 +31,7 @@ struct GalleryDiskCache {
               let confirmation = try? JSONDecoder().decode(Confirmation.self, from: data),
               confirmation.snapshotID == snapshotID, confirmation.fetchedAt > cache.fetchedAt else { return cache }
         return GalleryCache(source: cache.source, fetchedAt: confirmation.fetchedAt, photos: cache.photos,
-            snapshotID: snapshotID)
+            revision: cache.revision, catalogRevision: cache.catalogRevision, snapshotID: snapshotID)
     }
 
     mutating func save(_ cache: GalleryCache) {
@@ -37,6 +39,7 @@ struct GalleryDiskCache {
         let encoder = JSONEncoder()
         do {
             if let stored, let snapshotID = stored.snapshotID, stored.source == cache.source,
+               stored.revision == cache.revision, stored.catalogRevision == cache.catalogRevision,
                stored.photos == cache.photos, stored.fetchedAt <= cache.fetchedAt,
                FileManager.default.fileExists(atPath: url.path) {
                 // A timestamp can extend only the exact snapshot it confirmed.

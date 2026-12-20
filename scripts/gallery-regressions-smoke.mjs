@@ -121,7 +121,7 @@ try {
     await card(index).scrollIntoViewIfNeeded();
     const border = card(index).locator('.film-negative--' + orientation + '.film-negative--' + frame);
     await border.locator('img.loaded').waitFor();
-    const expected = '/film-frames/' + frame + '.png';
+    const expected = '/film-frames/' + frame + '.webp';
     assert.equal(await border.locator('svg image').first().getAttribute('href'), expected);
     await card(index).click();
     const panel = page.locator('.lightbox.active .lightbox-panel--' + frame);

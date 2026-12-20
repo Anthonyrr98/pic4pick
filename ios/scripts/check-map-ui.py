@@ -10,6 +10,8 @@ PIXEL = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQV
 HTML = (ROOT / 'ios/Sources/Pic4Pick/Resources/GalleryMap.html').read_text(encoding='utf-8')
 MAP_CONFIG = json.loads((ROOT / 'ios/Sources/Pic4Pick/Resources/PublicMapConfig.json').read_text(encoding='utf-8'))
 INTERNAL_PREVIEW = os.environ.get('PIC4PICK_INTERNAL_MAP_PREVIEW') == '1'
+if ('PIC4PICK_INTERNAL_MAP_PREVIEW' in HTML or '.amap-logo){display:none!important}' in HTML) != INTERNAL_PREVIEW:
+    raise RuntimeError('Map preview mode differs from GalleryMap.html. Regenerate resources with the matching PIC4PICK_INTERNAL_MAP_PREVIEW setting.')
 PAYLOAD = {
     'config': {'VITE_MAP_STYLE_PRESET': 'street'},
     'locations': [
@@ -87,7 +89,7 @@ with sync_playwright() as p:
             logo = page.locator('.mapboxgl-ctrl-logo')
             assert logo.count() == 1
             assert logo.is_visible() != INTERNAL_PREVIEW
-            page.locator('.mapboxgl-ctrl-attrib-button').wait_for(state='visible')
+            page.locator('.mapboxgl-ctrl-bottom-right .mapboxgl-ctrl-attrib-button').wait_for(state='visible')
             page.locator('.mapboxgl-canvas').evaluate("(canvas)=>canvas.dataset.retained = 'yes'")
             page.evaluate('(detail)=>Pic4PickMap.update({...detail, active: false})', detail)
             page.evaluate('(detail)=>Pic4PickMap.update(detail)', detail)
@@ -114,17 +116,36 @@ with sync_playwright() as p:
             assert page.evaluate("testEvents.filter(e=>e.type==='ready').at(-1).provider") == 'mapbox'
             assert logo.count() == 1
             assert logo.is_visible() != INTERNAL_PREVIEW
-            toggle = page.locator('.mapboxgl-ctrl-attrib-button')
+            assert page.locator('.mapboxgl-ctrl-bottom-right .mapboxgl-ctrl').count() == 0
+            toggle = page.locator('.mapboxgl-ctrl-bottom-left .mapboxgl-ctrl-attrib-button')
             assert toggle.count() == 1
             assert toggle.is_visible() != INTERNAL_PREVIEW
             if not INTERNAL_PREVIEW:
                 page.wait_for_function("document.querySelector('.mapboxgl-ctrl-attrib-inner')?.textContent.includes('Mapbox fixture')")
                 assert not page.locator('.mapboxgl-ctrl-attrib-inner').is_visible()
+                icon_box, logo_box = toggle.bounding_box(), logo.bounding_box()
+                assert icon_box['width'] == icon_box['height'] == 24
+                assert 0 <= icon_box['x'] - logo_box['x'] - logo_box['width'] <= 12
+                assert abs(icon_box['y'] - logo_box['y']) < 5
+                assert toggle.evaluate("button => getComputedStyle(button).backgroundImage !== 'none'")
                 toggle.click()
                 assert page.locator('.mapboxgl-ctrl-attrib-inner').is_visible()
                 toggle.click()
             page.mouse.click(195, 390)
             page.wait_for_function("testEvents.some(e=>e.type==='nearbyLocations'&&e.ids.join(',')==='beijing,near-beijing')")
+            # A search result has to land in the visible area even with no parallax.
+            page.evaluate("""() => {
+                testEvents.length = 0;
+                Pic4PickMap.updateParts({camera:{reduceMotion:true, focus:{
+                    id:'search', latitude:39.9, longitude:116.4, zoom:10, abovePanel:true
+                }}});
+            }""")
+            page.mouse.click(195, 300)
+            page.wait_for_function("testEvents.some(e=>e.type==='nearbyLocations'&&e.ids.join(',')==='beijing,near-beijing')", timeout=4000)
+            replacement = {**payload, 'locations': [{**payload['locations'][0], 'id': 'replacement'}]}
+            page.evaluate('(payload)=>Pic4PickMap.update(payload)', replacement)
+            page.mouse.click(195, 390)
+            page.wait_for_function("testEvents.some(e=>e.type==='nearbyLocations'&&e.ids.join(',')==='replacement')", timeout=4000)
             page.evaluate('Pic4PickMap.setPanelParallax(-50, 0, "linear", 280)')
             if not INTERNAL_PREVIEW:
                 credit_box = toggle.bounding_box()
@@ -163,6 +184,7 @@ with sync_playwright() as p:
             assert page.evaluate("testEvents.filter(e=>e.type==='ready').at(-1).provider") == 'maplibre'
         page.get_by_role('button', name='北京作品', exact=True).click()
         page.wait_for_function("testEvents.some(e=>e.type==='location'&&e.id==='beijing')")
+        (ROOT / '.artifacts').mkdir(exist_ok=True)
         page.screenshot(path=str(ROOT / '.artifacts/ios-parity-map.png'))
         detail = {**PAYLOAD, 'config': {'VITE_MAP_STYLE_PRESET': 'js_whitesmoke'},
                   'locations': PAYLOAD['locations'][:1], 'photoDetailCard': True,
@@ -292,6 +314,15 @@ for (const host of ['restapi.amap.com', 'jsapi-service.amap.com']) {
         page.evaluate('(camera)=>Pic4PickMap.updateParts({camera})', camera)
         assert page.evaluate('amapChecks.maps.at(-1).center') == [121.47, 31.23]
         assert page.evaluate('amapChecks.maps.at(-1).zoom') == 12
+        search = {**camera, 'focus': {**camera['focus'], 'id': 'search', 'abovePanel': True}}
+        page.evaluate('Pic4PickMap.setPanelLayout(180, 50)')
+        page.evaluate('(camera)=>Pic4PickMap.updateParts({camera})', search)
+        assert page.evaluate("""() => {
+            const map = amapChecks.maps.at(-1);
+            const mercator = latitude => Math.log(Math.tan(Math.PI / 4 + latitude * Math.PI / 360));
+            const offset = (mercator(31.23) - mercator(map.center[1])) * 256 * 2 ** map.zoom / (2 * Math.PI);
+            return map.center[0] === 121.47 && Math.abs(offset - 90) < 0.01;
+        }""")
         assert page.locator('.marker.compact[data-retained=yes]').count() == 1
         content = {key: value for key, value in payload.items() if key not in camera_keys}
         count = page.evaluate('amapChecks.maps.at(-1).cameraCount')

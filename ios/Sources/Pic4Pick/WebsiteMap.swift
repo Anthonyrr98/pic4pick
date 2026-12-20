@@ -54,7 +54,8 @@ struct WebsiteMap: UIViewRepresentable {
     var panelClearance = 0.0
     var attributionTop = 0.0
     var panelParallax = MapPanelParallax()
-    var onLocation: @MainActor (String) -> Void = { _ in }
+    // Built alongside the public markers. Keep this out of the JSON sent to WebKit.
+    var locationIndices: [String: Int] = [:]
     var onNearbyLocations: @MainActor ([String]) -> Void = { _ in }
     var onAddress: @MainActor ([String: JSONValue]) -> Void = { _ in }
     var onStatus: @MainActor (String) -> Void = { _ in }
@@ -166,12 +167,14 @@ struct WebsiteMap: UIViewRepresentable {
         init(parent: WebsiteMap) { self.parent = parent }
 
         func park(_ web: WKWebView) {
+            GalleryMetrics.event("MapPark")
             parent = nil
             sent?.content.active = false
             web.evaluateJavaScript("window.Pic4PickMap?.parkPhotoMap()")
         }
 
         func dispose(_ web: WKWebView) {
+            GalleryMetrics.event("MapDispose")
             parent = nil; ready = false; self.web = nil
             web.configuration.userContentController.removeScriptMessageHandler(forName: "pic4pickMap")
             web.evaluateJavaScript("window.Pic4PickMap?.dispose()")
@@ -239,15 +242,19 @@ struct WebsiteMap: UIViewRepresentable {
                   let type = values["type"] as? String else { return }
             switch type {
             case "documentReady": ready = true; send()
-            case "ready": mapLoaded = true; parent.onStatus("ready")
+            case "ready":
+                GalleryMetrics.event(parent.payload.content.photoDetailCard ? "DetailMapReady" : "ExploreMapReady")
+                mapLoaded = true
+                parent.onStatus("ready")
             case "failure": reportFailure()
-            case "location":
-                if let id = values["id"] as? String, parent.payload.content.locations.contains(where: { $0.id == id }) { parent.onLocation(id) }
-            case "nearbyLocations":
-                guard parent.payload.content.active, parent.payload.content.compactMarkers,
-                      let ids = values["ids"] as? [String], !ids.isEmpty, ids.count <= 80 else { return }
-                let publicIDs = Set(parent.payload.content.locations.map(\.id))
-                guard ids.allSatisfy(publicIDs.contains) else { return }
+            case "location", "nearbyLocations":
+                let content = parent.payload.content
+                guard content.active, content.compactMarkers else { return }
+                let ids = type == "location" ? (values["id"] as? String).map { [$0] } : values["ids"] as? [String]
+                guard let ids, !ids.isEmpty, ids.count <= 80, ids.allSatisfy({ id in
+                    guard let index = parent.locationIndices[id], content.locations.indices.contains(index) else { return false }
+                    return content.locations[index].id == id
+                }) else { return }
                 parent.onNearbyLocations(ids)
             case "address":
                 guard let result = try? JSONDecoder().decode([String: JSONValue].self, from: data),

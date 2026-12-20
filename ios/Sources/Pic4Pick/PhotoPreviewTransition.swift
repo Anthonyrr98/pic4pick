@@ -143,6 +143,13 @@ import UIKit
     private(set) var phase: Phase = .waiting {
         didSet {
             guard oldValue != phase else { return }
+            switch phase {
+            case .opening: GalleryMetrics.event("PreviewOpening")
+            case .visible: GalleryMetrics.event("PreviewVisible")
+            case .closing: GalleryMetrics.event("PreviewClosing")
+            case .finished: GalleryMetrics.event("PreviewFinished")
+            default: break
+            }
             PhotoPreviewDiagnostics.event("phase \(String(describing: phase))")
             resumeStabilityWaiters()
         }
@@ -237,9 +244,24 @@ import UIKit
         stabilityWaiters.removeAll()
         for waiter in waiters { waiter.resume(returning: stable) }
     }
-    func register(id: String, imageView: PhotoZoomBitmapView, scroll: UIScrollView) {
+    func register(id: String, imageView: PhotoZoomBitmapView, scroll: PhotoScrollView) {
         endpoints[id] = Endpoint(imageView, scroll: scroll)
-        if id == currentID, phase == .visible, let container, let image = imageView.image { maskSource(container: container, size: image.size) }
+        guard id == currentID, let container, let image = imageView.image else { return }
+        // A media edit can replace the zoom view underneath an existing surface.
+        // Keep ownership of the bitmap through the handoff, including a drag back.
+        if surface != nil, phase != .opening, hiddenFullImage !== imageView {
+            hiddenFullImage = imageView
+            imageView.isHidden = true
+        }
+        guard phase == .visible else { return }
+        maskSource(container: container, size: image.size)
+        guard panelProgress > 0, surface?.imageView.image !== image else { return }
+        // SwiftUI can register the replacement before it has a window or bounds.
+        scroll.onPanelLayout = { [weak self, weak imageView] in
+            guard let self, let imageView, self.currentID == id, self.endpoints[id]?.imageView === imageView else { return }
+            self.refreshPanelGeometry()
+        }
+        scroll.setNeedsLayout()
     }
     func unregister(id: String, imageView: PhotoZoomBitmapView) {
         if endpoints[id]?.imageView === imageView { endpoints.removeValue(forKey: id) }
@@ -375,15 +397,16 @@ import UIKit
         panelProgress = min(1, max(0, progress))
         renderPanelLayers()
         if panelProgress == 0 {
-            if panelBase != nil { removeSurface() }
+            if surface != nil { removeSurface() }
             panelBase = nil; panelTarget = nil; contentState = .photo
             return
         }
         guard let container, let headerView, headerView.window != nil,
-              let image = surface?.imageView.image ?? endpoints[currentID]?.imageView?.image else { return }
-        if panelBase == nil {
+              let image = endpoints[currentID]?.imageView?.image ?? surface?.imageView.image else { return }
+        if panelBase == nil || surface?.imageView.image !== image {
             guard let full = fullState(in: container, size: image.size) else { return }
             panelBase = full
+            panelTarget = nil
             installSurface(image: image, state: full, in: container)
             surface?.preparePanelHandle()
         }

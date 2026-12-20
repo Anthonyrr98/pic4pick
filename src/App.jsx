@@ -31,7 +31,10 @@ function PageReady({ onReady, children }) {
 
 function App() {
   const [introVisible, setIntroVisible] = useState(() => !shouldSkipIntro());
+  const [introPlayed, setIntroPlayed] = useState(false);
   const [pageReady, setPageReady] = useState(false);
+  const reveal = introPlayed && pageReady;
+  const markIntroPlayed = useCallback(() => setIntroPlayed(true), []);
   const markReady = useCallback(() => setPageReady(true), []);
   const dismissIntro = useCallback(() => setIntroVisible(false), []);
 
@@ -43,8 +46,8 @@ function App() {
 
   return (
     <ErrorBoundary>
-      <EntryMotionContext.Provider value={!introVisible}>
-        {introVisible && <AppIntro ready={pageReady} onComplete={dismissIntro} />}
+      <EntryMotionContext.Provider value={!introVisible || reveal}>
+        {introVisible && <AppIntro reveal={reveal} onPlayed={markIntroPlayed} onComplete={dismissIntro} />}
         <HashRouter>
           <Suspense fallback={introVisible ? null : <AppLoading />}>
             <Routes>

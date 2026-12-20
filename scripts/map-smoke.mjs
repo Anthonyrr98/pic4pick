@@ -400,6 +400,10 @@ try {
   await mobileSheet.page.waitForFunction(() => document.querySelector('.curation-panel').getBoundingClientRect().height < 390);
   await swipeHandle(65);
   assert.equal(await sheet.getAttribute('data-sheet-state'), 'peek');
+  // The collapsing sheet keeps its contents visible during the spring,
+  // but search must stop accepting input immediately and unmount at rest.
+  assert.equal(await sheet.locator('.discover-search:not([inert])').count(), 0);
+  await sheet.locator('.discover-search').waitFor({ state: 'detached' });
   assert.equal(await mobileInput.count(), 0);
   await mobileSheet.page.waitForFunction(() => document.querySelector('.curation-panel').getBoundingClientRect().height < 80);
   await swipeHandle(-65);

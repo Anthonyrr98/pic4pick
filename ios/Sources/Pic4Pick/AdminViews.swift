@@ -335,7 +335,7 @@ struct AdminPhotoFields: View {
                 Button("无胶卷") { draft.filmStock = "" }
                 ForEach(stocks, id: \.self) { stock in Button(stock) { draft.filmStock = stock; draft.category = "film" } }
             }
-            TextField("评分 0～5（可留空）", text: $draft.rating).keyboardType(.decimalPad)
+            TextField("评分 0～10（整数，可留空）", text: $draft.rating).keyboardType(.numberPad)
         }
         Section("拍摄坐标") {
             TextField("纬度 -90～90", text: $draft.latitude).keyboardType(.numbersAndPunctuation)

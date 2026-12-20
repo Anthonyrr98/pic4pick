@@ -1,22 +1,26 @@
 import mapboxgl, { type GeoJSONSource, type Map as MapboxMap } from 'mapbox-gl';
 import type { FeatureCollection, Point } from 'geojson';
+import { NearbyLocations } from './NearbyLocations';
 
 type Location = { id: string; longitude: number; latitude: number };
+const nearby = new WeakMap<MapboxMap, NearbyLocations>();
 const sourceID = 'pic4pick-discovery-photos';
 const palette = ['#72583e', '#454c48', '#4f6142', '#486878', '#85725a', '#805a4f', '#5f736d', '#4e5461'];
 export const LngLatBounds = mapboxgl.LngLatBounds;
 export const Marker = mapboxgl.Marker;
 
-export function createMap(container: HTMLElement, token: string, camera: { center: [number, number]; zoom: number }) {
+export function createMap(container: HTMLElement, token: string, camera: { center: [number, number]; zoom: number },
+  attributionPosition: 'bottom-left' | 'bottom-right') {
   return new mapboxgl.Map({
     container, accessToken: token, style: 'mapbox://styles/mapbox/light-v10', ...camera,
     language: 'zh-Hans',
     locale: { 'AttributionControl.ToggleAttribution': '地图署名' },
     attributionControl: false, maxPitch: 0, dragRotate: false, touchPitch: false,
-  }).addControl(new mapboxgl.AttributionControl({ compact: true }), 'bottom-right');
+  }).addControl(new mapboxgl.AttributionControl({ compact: true }), attributionPosition);
 }
 
 export function drawLocations(map: MapboxMap, locations: Location[]) {
+  nearby.set(map, new NearbyLocations(locations));
   const data: FeatureCollection<Point> = {
     type: 'FeatureCollection',
     features: locations.map(location => {
@@ -43,13 +47,6 @@ export function drawLocations(map: MapboxMap, locations: Location[]) {
   });
 }
 
-export function nearbyIDs(map: MapboxMap, point: { x: number; y: number }, locations: Location[]) {
-  const center = map.unproject([point.x, point.y]).lng;
-  return locations.map(location => {
-    // Select the copy of the point closest to the tap at the antimeridian.
-    const longitude = location.longitude + Math.round((center - location.longitude) / 360) * 360;
-    const projected = map.project([longitude, location.latitude]);
-    return { id: location.id, distance: Math.hypot(projected.x - point.x, projected.y - point.y) };
-  }).filter(item => item.distance <= 38)
-    .sort((a, b) => a.distance - b.distance).slice(0, 80).map(item => item.id);
+export function nearbyIDs(map: MapboxMap, point: { x: number; y: number }) {
+  return nearby.get(map)?.at(map, point) ?? [];
 }

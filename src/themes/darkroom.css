@@ -1,5 +1,6 @@
 /* The film section is a quiet darkroom around unfiltered photographic prints. */
 :root[data-theme='darkroom'] {
+  --film-desktop: url('/images/film-desktop.webp');
   color-scheme: dark;
   --bg: #25241f;
   --bg-rgb: 37 36 31;
@@ -24,7 +25,6 @@
   --card-radius: 2px;
   --ui-radius: 6px;
   --display-font: 'Songti SC', 'STSong', 'SimSun', serif;
-  --theme-duration: 300ms;
   --warning: #d7b47a;
   --danger: #df9380;
   --success: #a3b48e;
@@ -152,43 +152,30 @@
 :root[data-theme='darkroom'] .photo-card .film-negative .photo-skeleton::after { display: none; }
 :root[data-theme='darkroom'] .photo-card .film-negative .photo-load-failed { aspect-ratio: var(--film-photo-ratio); }
 
-/* Only developing prints own emulsion/grain layers. The supplied
-   frame edges stay still; both temporary layers fit inside the photo aperture. */
+/* A single translucent paper wash carries the grain. Keep the image and
+   supplied frame edges untouched, even on the first painted frame. */
 :root[data-theme='darkroom'] .photo-card .film-negative img.loaded {
   animation: none;
   transition: none;
 }
+.film-negative[data-film-pending]:has(> img.loaded)::after,
 .film-develop-layer {
+  content: '';
   position: absolute;
   inset: var(--film-edge-top) var(--film-edge-right) var(--film-edge-bottom) var(--film-edge-left);
   z-index: 2;
   border-radius: 3px;
   pointer-events: none;
-  will-change: opacity;
-}
-.film-develop-negative {
-  z-index: 1;
-  border-radius: 0;
-  background-size: contain;
-  background-position: center;
-  background-repeat: no-repeat;
-  filter: invert(1) sepia(1);
-}
-.film-develop-emulsion {
-  opacity: 0.9;
+  opacity: 0.44;
   background:
-    radial-gradient(ellipse at 34% 38%, transparent 8%, rgb(27 12 5 / 0.72) 66%, #170c06 100%),
-    radial-gradient(ellipse at 78% 76%, transparent 12%, rgb(54 25 9 / 0.55) 74%);
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='grain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath opacity='.45' fill='%23fff' filter='url(%23grain)' d='M0 0h160v160H0z'/%3E%3C/svg%3E"),
+    radial-gradient(ellipse at 42% 40%, #f4e9ce 8%, #d8c5a7 70%, #b4997b 100%);
 }
-.film-develop-grain {
-  opacity: 0.2;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='grain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23fff' filter='url(%23grain)' d='M0 0h160v160H0z'/%3E%3C/svg%3E");
-  mix-blend-mode: soft-light;
-}
+.film-develop-layer { will-change: opacity; }
 .theme-section-note { margin: 0 0 12px; color: var(--muted); font-size: 0.75rem; line-height: 1.7; }
 
 :root[data-theme='darkroom'] .app-shell:not(.explore-mode) {
-  background-image: linear-gradient(rgb(22 17 12 / 0.18), rgb(22 17 12 / 0.18)), url('/images/film-desktop.png');
+  background-image: linear-gradient(rgb(22 17 12 / 0.18), rgb(22 17 12 / 0.18)), var(--film-desktop);
   background-size: cover;
   background-position: center top;
   background-repeat: no-repeat;
@@ -372,7 +359,7 @@
   max-height: none;
   padding: 0;
   display: block;
-  background: linear-gradient(rgb(20 15 10 / 0.44), rgb(20 15 10 / 0.44)), url('/images/film-desktop.png') center / cover no-repeat !important;
+  background: linear-gradient(rgb(20 15 10 / 0.44), rgb(20 15 10 / 0.44)), var(--film-desktop) center / cover no-repeat !important;
   border: 0;
   border-radius: 0;
   backdrop-filter: none;
@@ -668,7 +655,9 @@
   :root[data-theme='darkroom'] .photo-card .photo-skeleton { inset: 5px 5px auto; width: calc(100% - 10px); }
 }
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-theme='darkroom'] :is(.tab-strip, .view-toggle, .theme-trigger) { transition: background-color 300ms ease, color 300ms ease, border-color 300ms ease; }
+  :root[data-theme='darkroom'] :is(.tab-strip, .view-toggle, .theme-trigger) {
+    transition: background-color var(--theme-duration, 260ms) ease, border-color var(--theme-duration, 260ms) ease;
+  }
 }
 
 /* Film thumbnails show the negative itself, without an additional paper card. */

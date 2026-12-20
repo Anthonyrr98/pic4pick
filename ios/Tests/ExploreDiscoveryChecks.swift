@@ -3,6 +3,13 @@ import Foundation
 @main
 struct ExploreDiscoveryChecks {
     static func main() throws {
+        let ids = (0..<120).map(String.init)
+        let selection = NearbySelection(groups: [["0", "private"], ids, ["0"]]) { $0 != "private" }
+        precondition(selection.photoIDs == ids && selection.locationCount == 3)
+        precondition(NearbySelection(groups: [ids]) { _ in false }.photoIDs.isEmpty)
+        let large = ExplorePanelLayout(availableHeight: 375, searchRow: 94)
+        precondition(large.collapsed == ExplorePanelLayout(availableHeight: 375).collapsed + 50)
+        precondition(large.collapsed <= large.middle && large.middle <= large.expanded)
         for height in [0.0, 180, 260, 375, 759, 852, 1024, 1366, .infinity] {
             let layout = ExplorePanelLayout(availableHeight: height)
             precondition(layout.collapsed.isFinite && layout.expanded.isFinite)

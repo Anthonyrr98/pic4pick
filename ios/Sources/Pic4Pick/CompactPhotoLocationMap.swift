@@ -2,7 +2,7 @@ import SwiftUI
 import MapKit
 
 struct CompactPhotoLocationMap: View {
-    let photo: Photo
+    @ObservedObject var geography: PhotoGeography
     let config: ClientConfig?
     let active: Bool
     let session: PhotoPreviewSession?
@@ -14,6 +14,7 @@ struct CompactPhotoLocationMap: View {
     @State private var snapshotter: MKMapSnapshotter?
 
     private struct Request: Equatable {
+        let point: String?
         let size: CGSize
         let dark: Bool
         let active: Bool
@@ -21,7 +22,7 @@ struct CompactPhotoLocationMap: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let request = Request(size: geometry.size, dark: colorScheme == .dark, active: active)
+            let request = Request(point: geography.coordinate?.key, size: geometry.size, dark: colorScheme == .dark, active: active)
             // Keep the task attached to a view even before the first bitmap arrives.
             Color.clear
                 .overlay {
@@ -45,7 +46,12 @@ struct CompactPhotoLocationMap: View {
     private func load(_ request: Request) async {
         guard request.active, request != rendered, request.size.width >= 40, request.size.height >= 32 else { return }
         await session?.waitUntilPresented()
-        guard !Task.isCancelled, session?.phase != .finished, let point = await coordinate(), !Task.isCancelled else { return }
+        guard !Task.isCancelled, session?.phase != .finished else { return }
+        guard let point = geography.coordinate?.gpsPoint else {
+            // A successful resolution changes the task ID and starts the snapshot.
+            await geography.resolveEXIF(config: config)
+            return
+        }
 
         let options = MKMapSnapshotter.Options()
         options.size = request.size
@@ -65,14 +71,5 @@ struct CompactPhotoLocationMap: View {
         guard let result = try? await snapshot.start(), !Task.isCancelled, snapshotter === snapshot else { return }
         image = result.image
         rendered = request
-    }
-
-    private func coordinate() async -> CLLocationCoordinate2D? {
-        if photo.hasCoordinate, let latitude = photo.latitude, let longitude = photo.longitude {
-            return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-        }
-        guard let url = config?.mediaURL(GalleryCatalogEngine.media(photo, detail: true).original),
-              let point = try? await PhotoGeoReader.shared.read(url) else { return nil }
-        return CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude)
     }
 }

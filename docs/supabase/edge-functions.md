@@ -1,6 +1,6 @@
 # Supabase Edge Functions 配置说明
 
-> 历史兼容实现：当前 Web 客户端显式禁用此签名直传入口，小程序也不使用。现行上传见 [受保护的后端上传](../deployment/platforms/backend-deployment-guide.md)；保留源码不代表本次已退役远程 API。以下步骤仅用于理解旧部署。
+> 以下步骤记录历史部署。Web 客户端已禁用此签名直传入口，现行方案见 [受保护的后端上传](../deployment/platforms/backend-deployment-guide.md)。远程函数的状态以部署环境为准。
 
 > 原文件位置：`supabase/functions/README.md`
 

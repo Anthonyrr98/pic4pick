@@ -2,10 +2,10 @@ import SwiftUI
 import UIKit
 
 struct PhotoViewerPaging<Page: View>: View {
-    let photos: [Photo]
+    let pages: PhotoPageOrder
     @Binding var selectedID: String
     let session: PhotoPreviewSession
-    @ViewBuilder var page: (Photo) -> Page
+    @ViewBuilder var page: (String) -> Page
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
@@ -13,19 +13,19 @@ struct PhotoViewerPaging<Page: View>: View {
     @State private var gestureID: UUID?
 
     var body: some View {
-        let selectedIndex = photos.firstIndex { $0.id == selectedID }
+        let selectedIndex = pages.index(of: selectedID)
         GeometryReader { geometry in
             let width = geometry.size.width
             let center = selectedIndex ?? 0
             let start = max(0, center - 2)
-            let end = min(photos.count, center + 3)
+            let end = min(pages.ids.count, center + 3)
             let direction = layoutDirection == .rightToLeft ? -1.0 : 1.0
             let travel = PhotoPagingTransition.pageStep(width: width) * direction
             ZStack {
-                ForEach(Array(photos[start..<end].enumerated()), id: \.element.id) { offset, photo in
+                ForEach(Array(pages.ids[start..<end].enumerated()), id: \.element) { offset, id in
                     let index = start + offset
                     let position = index - center
-                    PhotoPagingPage(content: page(photo), motion: motion, id: photo.id,
+                    PhotoPagingPage(content: page(id), motion: motion, id: id,
                         index: index, center: center, travel: reduceMotion ? 0 : travel)
                         .frame(width: width, height: geometry.size.height)
                         .allowsHitTesting(position == 0)
@@ -36,13 +36,14 @@ struct PhotoViewerPaging<Page: View>: View {
             .frame(width: width, height: geometry.size.height)
             .background {
                 PhotoPagingGesture(session: session,
-                    canBegin: { photos.count > 1 && session.canStartPaging },
+                    canBegin: { pages.ids.count > 1 && session.canStartPaging },
                     handle: { state, sample in
-                        handle(state, sample: sample, width: width, direction: direction, selectedIndex: selectedIndex)
+                        handle(state, sample: sample, width: width, direction: direction)
                     })
                     .allowsHitTesting(false)
             }
             .onChange(of: width) { _, _ in reset() }
+            .onChange(of: pages.ids) { _, _ in reset() }
             .onChange(of: center) { _, value in
                 if gestureID == nil { motion.recenter(on: value) }
             }
@@ -51,14 +52,15 @@ struct PhotoViewerPaging<Page: View>: View {
         .accessibilityScrollAction { edge in
             let forward = layoutDirection == .rightToLeft ? edge == .trailing : edge == .leading
             guard edge == .leading || edge == .trailing else { return }
-            guard let destination = neighbor(forward ? 1 : -1, from: selectedIndex), session.beginPaging() else { return }
+            guard let destination = pages.neighbor(of: selectedID, offset: forward ? 1 : -1),
+                  session.beginPaging() else { return }
             let id = UUID()
             gestureID = id
             settle(to: forward ? 1 : -1, destination: destination, id: id)
         }
     }
 
-    private func handle(_ state: UIGestureRecognizer.State, sample: PhotoPanSample, width: Double, direction: Double, selectedIndex: Int?) {
+    private func handle(_ state: UIGestureRecognizer.State, sample: PhotoPanSample, width: Double, direction: Double) {
         if state == .began {
             guard session.beginPaging() else { return }
             gestureID = UUID()
@@ -67,28 +69,18 @@ struct PhotoViewerPaging<Page: View>: View {
         switch state {
         case .began, .changed:
             let p = PhotoPagingTransition.progress(translation: -sample.translation.x * direction, width: width)
-            motion.move(to: neighbor(p > 0 ? 1 : -1, from: selectedIndex) == nil ? 0 : p)
+            motion.move(to: pages.neighbor(of: selectedID, offset: p > 0 ? 1 : -1) == nil ? 0 : p)
         case .ended:
             let velocity = -sample.velocity.x * direction
             let offset = PhotoPagingTransition.destination(progress: motion.progress,
                 velocity: velocity, width: width)
-            let destination = neighbor(offset, from: selectedIndex)
+            let destination = pages.neighbor(of: selectedID, offset: offset)
             settle(to: destination == nil ? 0 : offset, destination: destination, id: id,
                 velocity: velocity / PhotoPagingTransition.pageStep(width: width))
         case .cancelled, .failed:
             settle(to: 0, destination: nil, id: id)
         default: break
         }
-    }
-
-    private func neighbor(_ offset: Int, from selectedIndex: Int?) -> String? {
-        guard offset != 0 else { return nil }
-        let id = selectedID
-        // A new selection can arrive before SwiftUI updates the gesture callbacks.
-        let current = selectedIndex.flatMap { photos[$0].id == id ? $0 : nil }
-            ?? photos.firstIndex { $0.id == id }
-        guard let current, photos.indices.contains(current + offset) else { return nil }
-        return photos[current + offset].id
     }
 
     private func settle(to target: Int, destination: String?, id: UUID, velocity: Double = 0) {
@@ -106,7 +98,7 @@ struct PhotoViewerPaging<Page: View>: View {
     private func reset(selecting destination: String? = nil) {
         guard gestureID != nil else { return }
         let nextID = destination.flatMap { session.isPhotoAvailable($0) ? $0 : nil } ?? selectedID
-        let center = photos.firstIndex { $0.id == nextID } ?? 0
+        let center = pages.index(of: nextID) ?? 0
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {

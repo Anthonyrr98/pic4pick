@@ -307,7 +307,10 @@ final class SpatialMetalRenderer: NSObject, @MainActor MTKViewDelegate {
             Task { @MainActor [weak self] in
                 guard let self, !self.stopped else { return }
                 if failed { self.stop(); self.onFailure("空间渲染暂不可用，已恢复普通照片。") }
-                else if reportFirstFrame { Self.logger.info("Spatial Metal frame completed") }
+                else if reportFirstFrame {
+                    GalleryMetrics.event("SpatialFirstFrame")
+                    Self.logger.info("Spatial Metal frame completed")
+                }
             }
         }
         command.commit()
