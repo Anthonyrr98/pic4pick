@@ -25,7 +25,8 @@ export const LIGHTBOX_SWIPE_MOTION = {
 };
 export const SHARED_PHOTO_MOTION = { enter: 0.3, exit: PRESENCE_MOTION.duration, ease: 'power3.inOut' };
 export const VIEW_MOTION = { leave: 0.08, enter: 0.18, ease: 'power2.out' };
-export const FILM_MOTION = { duration: 1.6, scrollDuration: 0.6, ease: 'sine.inOut' };
+export const FILM_MOTION = { duration: 3.2, negativeDuration: 2.75, imageDuration: 2.8,
+  grainDuration: 2.8, ease: 'sine.inOut' };
 export const THEME_MOTION = { opacity: 0.06,
   paper: { duration: 0.24, ease: 'power2.out' },
   film: { duration: 0.28, ease: 'power2.out' },

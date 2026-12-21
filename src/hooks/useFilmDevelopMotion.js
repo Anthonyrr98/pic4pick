@@ -20,7 +20,6 @@ export function useFilmDevelopMotion(rootRef, active, filmFrames) {
     const visible = new Set();
     const running = new Map();
     const seen = seenRef.current;
-    let firstBatchEnd = seen.size ? 0 : null;
     const keyOf = image => image.closest('[data-photo-id]')?.dataset.photoId;
     const release = image => {
       const frame = observed.get(image);
@@ -28,8 +27,9 @@ export function useFilmDevelopMotion(rootRef, active, filmFrames) {
       const motion = running.get(image);
       if (motion) {
         running.delete(image);
-        motion.tween.kill();
-        motion.layer.remove();
+        motion.timeline.kill();
+        motion.layers.forEach(layer => layer.remove());
+        image.style.removeProperty('opacity');
       }
       delete frame.dataset.filmPending;
       delete frame.dataset.filmDeveloping;
@@ -43,21 +43,29 @@ export function useFilmDevelopMotion(rootRef, active, filmFrames) {
       const key = keyOf(image);
       if (!key || seen.has(key) || !image.isConnected) { release(image); return; }
       seen.add(key);
-      // No stagger or queue. Late decodes join the first batch's finish
-      // time, with a shorter reveal for prints reached by scrolling.
-      const now = performance.now() / 1000;
-      firstBatchEnd ??= now + FILM_MOTION.duration;
-      const duration = Math.max(FILM_MOTION.scrollDuration, firstBatchEnd - now);
       const frame = observed.get(image);
-      const layer = document.createElement('span');
-      layer.className = 'film-develop-layer';
-      layer.setAttribute('aria-hidden', 'true');
-      frame.append(layer);
+      // Crossfade a static negative so the original never changes filters.
+      const layers = ['negative', 'emulsion', 'grain'].map(kind => {
+        const layer = document.createElement('span');
+        layer.className = `film-develop-layer film-develop-${kind}`;
+        layer.setAttribute('aria-hidden', 'true');
+        return layer;
+      });
+      const [negative, emulsion, grain] = layers;
+      negative.style.backgroundImage = `url(${JSON.stringify(image.currentSrc || image.src)})`;
+      frame.append(...layers);
       delete frame.dataset.filmPending;
       frame.dataset.filmDeveloping = '';
-      const tween = gsap.to(layer, { opacity: 0, duration, ease: FILM_MOTION.ease,
-        onComplete: () => release(image) });
-      running.set(image, { tween, layer });
+      gsap.set(image, { opacity: 0.65 });
+      const timeline = gsap.timeline({
+        defaults: { ease: FILM_MOTION.ease },
+        onComplete: () => release(image),
+      });
+      running.set(image, { timeline, layers });
+      timeline.to(negative, { opacity: 0, duration: FILM_MOTION.negativeDuration }, 0.15)
+        .to(image, { opacity: 1, duration: FILM_MOTION.imageDuration }, 0.1)
+        .to(emulsion, { opacity: 0, duration: FILM_MOTION.duration }, 0)
+        .to(grain, { opacity: 0, duration: FILM_MOTION.grainDuration }, 0.4);
     });
     const observer = new IntersectionObserver(entries => {
       for (const { target: image, isIntersecting } of entries) {
@@ -71,8 +79,7 @@ export function useFilmDevelopMotion(rootRef, active, filmFrames) {
       const key = keyOf(image);
       if (!key || seen.has(key)) return;
       if (preference.matches) { seen.add(key); return; }
-      // A cached image can paint before the first intersection callback.
-      // Match the emulsion until the animated layer can take its place.
+      // Prevent a full-colour flash before a cached print's first intersection.
       const frame = image.parentElement;
       frame.dataset.filmPending = '';
       observed.set(image, frame);
@@ -111,9 +118,7 @@ export function useFilmDevelopMotion(rootRef, active, filmFrames) {
       }
     };
     const loaded = event => { if (observed.has(event.target)) reveal(event.target); };
-    const scrolling = () => { firstBatchEnd = 0; };
     root.addEventListener('load', loaded, true);
-    window.addEventListener('scroll', scrolling, { passive: true, once: true });
     preference.addEventListener('change', settle);
     document.addEventListener('visibilitychange', settle);
     root.querySelectorAll('.film-negative > img').forEach(register);
@@ -121,7 +126,6 @@ export function useFilmDevelopMotion(rootRef, active, filmFrames) {
     return () => {
       observer.disconnect(); mutations.disconnect();
       root.removeEventListener('load', loaded, true);
-      window.removeEventListener('scroll', scrolling);
       preference.removeEventListener('change', settle);
       document.removeEventListener('visibilitychange', settle);
       for (const image of observed.keys()) release(image);

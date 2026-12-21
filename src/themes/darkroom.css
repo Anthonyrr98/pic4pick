@@ -152,26 +152,40 @@
 :root[data-theme='darkroom'] .photo-card .film-negative .photo-skeleton::after { display: none; }
 :root[data-theme='darkroom'] .photo-card .film-negative .photo-load-failed { aspect-ratio: var(--film-photo-ratio); }
 
-/* A single translucent paper wash carries the grain. Keep the image and
-   supplied frame edges untouched, even on the first painted frame. */
+/* Keep the original hidden until the negative is ready to cover it. */
 :root[data-theme='darkroom'] .photo-card .film-negative img.loaded {
   animation: none;
   transition: none;
 }
-.film-negative[data-film-pending]:has(> img.loaded)::after,
+.film-negative[data-film-pending] > img.loaded { visibility: hidden; }
+.film-negative[data-film-developing] > img.loaded { will-change: opacity; }
 .film-develop-layer {
-  content: '';
   position: absolute;
   inset: var(--film-edge-top) var(--film-edge-right) var(--film-edge-bottom) var(--film-edge-left);
   z-index: 2;
   border-radius: 3px;
   pointer-events: none;
-  opacity: 0.44;
-  background:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='grain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath opacity='.45' fill='%23fff' filter='url(%23grain)' d='M0 0h160v160H0z'/%3E%3C/svg%3E"),
-    radial-gradient(ellipse at 42% 40%, #f4e9ce 8%, #d8c5a7 70%, #b4997b 100%);
+  will-change: opacity;
 }
-.film-develop-layer { will-change: opacity; }
+.film-develop-negative {
+  z-index: 1;
+  border-radius: 0;
+  background-size: contain;
+  background-position: center;
+  background-repeat: no-repeat;
+  filter: invert(1) sepia(1);
+}
+.film-develop-emulsion {
+  opacity: 0.9;
+  background:
+    radial-gradient(ellipse at 34% 38%, transparent 8%, rgb(27 12 5 / 0.72) 66%, #170c06 100%),
+    radial-gradient(ellipse at 78% 76%, transparent 12%, rgb(54 25 9 / 0.55) 74%);
+}
+.film-develop-grain {
+  opacity: 0.2;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='grain'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Cpath fill='%23fff' filter='url(%23grain)' d='M0 0h160v160H0z'/%3E%3C/svg%3E");
+  mix-blend-mode: soft-light;
+}
 .theme-section-note { margin: 0 0 12px; color: var(--muted); font-size: 0.75rem; line-height: 1.7; }
 
 :root[data-theme='darkroom'] .app-shell:not(.explore-mode) {

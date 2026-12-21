@@ -13,6 +13,8 @@ const { outputFiles } = await build({
     const stocks = ['Fuji C200','Kodak Gold 200','富士一次性相机','FUJIFILM SIMPLE ACE 400'];
     const initial = Array.from({length:18},(_,i)=>({id:String(i),title:'Print '+i,
       image:'/__p4-image__/'+i+'.svg',category:'film',filmStock:stocks[i%4],likes:0}));
+    // A fresh URL keeps the delayed print out of the earlier grid's image cache.
+    const filmPhotos = initial.map(p=>p.id==='1'?{...p,image:'/__p4-image__/101.svg'}:p);
     function Harness() {
       const [photos,setPhotos] = useState(initial.slice(0,6));
       const [filter,setFilter] = useState('latest');
@@ -28,9 +30,9 @@ const { outputFiles } = await build({
         removeNewFilm:()=>setPhotos(rows=>rows.filter(row=>row.id!=='new-film')),
         subset:()=>{prepare.current?.('far');setFilter('far');setPhotos(p=>p.filter(row=>Number(row.id)%2===0))},
         empty:()=>{prepare.current?.('nearby');setFilter('nearby');setPhotos([])},
-        film:()=>{prepare.current?.('film');document.documentElement.dataset.theme='darkroom';setFilter('film');setFilm(true);setPhotos(initial)},
+        film:()=>{prepare.current?.('film');document.documentElement.dataset.theme='darkroom';setFilter('film');setFilm(true);setPhotos(filmPhotos)},
         setActive,setMounted,
-        developDurations:()=>gsap.getTweensOf('.film-develop-layer').map(tween=>tween.duration()),
+        developDurations:(target='.film-develop-negative')=>gsap.getTweensOf(target).map(tween=>tween.parent.duration()),
         animations:()=>gsap.globalTimeline.getChildren(true,true,true).length
       };
       return mounted && <PhotoGrid photos={photos} likedPhotoIds={[]} isActive={active}
@@ -60,7 +62,9 @@ try {
     await context.route('**/__p4-image__/*',async route=>{
       const id=Number(new URL(route.request().url()).pathname.split('/').pop().split('.')[0]);
       if(id===17)return route.fulfill({status:404,body:''});
-      await new Promise(resolve=>setTimeout(resolve,id===2?180:20));
+      // A late print should get the full negative sequence, even after scrolling.
+      if(id===101)await page.waitForFunction(()=>document.querySelector('[data-film-developing]'));
+      await new Promise(resolve=>setTimeout(resolve,id===101?1050:id===2?180:20));
       await route.fulfill({contentType:'image/svg+xml',body:`<svg xmlns="http://www.w3.org/2000/svg"
         width="${id%2?400:600}" height="${id%2?600:400}"><path fill="#94785c" d="M0 0h600v600H0z"/></svg>`});
     });
@@ -112,38 +116,45 @@ try {
     const coatings=await page.evaluate(()=>[...document.querySelectorAll('[data-film-developing]')].map(frame=>{
       const image=frame.querySelector('img');
       const layers=frame.querySelectorAll('.film-develop-layer');
-      const layer=layers[0];
-      const actual=layer.getBoundingClientRect(),aperture=image.getBoundingClientRect();
+      const negative=frame.querySelector('.film-develop-negative');
+      const aperture=image.getBoundingClientRect();
       return {
-        count:layers.length,aligned:['top','left','width','height'].every(k=>Math.abs(actual[k]-aperture[k])<1),
-        imageOpacity:getComputedStyle(image).opacity,filter:getComputedStyle(layer).filter,
-        duplicatesPhoto:getComputedStyle(layer).backgroundImage.includes(image.currentSrc),
+        count:layers.length,aligned:[...layers].every(layer=>{
+          const actual=layer.getBoundingClientRect();
+          return ['top','left','width','height'].every(k=>Math.abs(actual[k]-aperture[k])<1);
+        }),
+        hasTexture:!!frame.querySelector('.film-develop-emulsion')&&!!frame.querySelector('.film-develop-grain'),
+        filter:getComputedStyle(negative).filter,usesPhoto:getComputedStyle(negative).backgroundImage.includes(image.currentSrc),
       };
     }));
-    assert.ok(coatings.length&&coatings.every(c=>c.count===1&&c.aligned&&c.imageOpacity==='1'
-      &&c.filter==='none'&&!c.duplicatesPhoto),'One translucent layer fits each full-colour photo without filtering or copying it');
+    assert.ok(coatings.length&&coatings.every(c=>c.count===3&&c.aligned&&c.hasTexture
+      &&c.filter==='invert(1) sepia(1)'&&c.usesPhoto),'Sepia negative, emulsion and grain fit inside the photo aperture');
     const durations=await page.evaluate(()=>window.p4.developDurations());
-    assert.ok(Math.max(...durations)>1&&Math.max(...durations)<=1.6,'Initial development lasts up to 1.6s');
+    assert.ok(durations.length&&durations.every(seconds=>seconds===3.2),'Each first print develops over 3.2s');
+    await page.evaluate(()=>scrollBy(0,2));
     // Record development until all initial visible prints finish.
     const admission=await page.evaluate(()=>new Promise(resolve=>{
-      let maximum=0,filteredMaximum=0;
+      let maximum=0,filteredMaximum=0,lateDuration;
       const fade=[];
-      const emulsion=document.querySelector('.film-develop-layer');
+      const negative=document.querySelector('.film-develop-negative');
       const started=performance.now();
       const sample=()=>{
         const frames=[...document.querySelectorAll('[data-film-developing]')];
+        const lateLayer=document.querySelector('[data-photo-id="1"] .film-develop-negative');
+        if(lateLayer)lateDuration??=window.p4.developDurations(lateLayer)[0];
         maximum=Math.max(maximum,frames.length);
         filteredMaximum=Math.max(filteredMaximum,frames.filter(f=>getComputedStyle(f.querySelector('img')).filter!=='none').length);
-        if(emulsion?.isConnected)fade.push(Number(getComputedStyle(emulsion).opacity));
-        if(frames.length&&performance.now()-started<2400)requestAnimationFrame(sample);else resolve({maximum,filteredMaximum,fade});
+        if(negative?.isConnected)fade.push(Number(getComputedStyle(negative).opacity));
+        if(frames.length&&performance.now()-started<6500)requestAnimationFrame(sample);else resolve({maximum,filteredMaximum,fade,lateDuration});
       };sample();
     }));
     assert.ok(admission.maximum>=concurrent.visible,'Visible prints never wait for a concurrency slot');
+    assert.equal(admission.lateDuration,3.2,'A late initial print gets the full sequence even after a small scroll');
     if(!mobile)assert.ok(admission.maximum>2,'Desktop development is no longer limited to two prints');
     assert.equal(admission.filteredMaximum,0,'The original image never switches a negative filter on or off');
-    assert.ok(admission.fade[0]<=0.45&&admission.fade.some(value=>value>0.08&&value<0.28),'Photo stays visible while contrast returns');
-    assert.ok(admission.fade.every((value,index)=>index===0||value<=admission.fade[index-1]+0.001),'Emulsion fades continuously');
-    assert.ok(admission.fade.at(-1)<0.01,'Emulsion is invisible before removal');
+    assert.ok(admission.fade[0]>0.9&&admission.fade.some(value=>value>0.2&&value<0.8),'Colour emerges gradually through the negative');
+    assert.ok(admission.fade.every((value,index)=>index===0||value<=admission.fade[index-1]+0.001),'Negative fades continuously');
+    assert.ok(admission.fade.at(-1)<0.01,'Negative is invisible before removal');
     assert.equal(await page.locator('.film-develop-layer').count(),0,'Completed development removes temporary layers');
     assert.equal(await page.locator('.film-negative img').first().evaluate(img=>getComputedStyle(img).animationName),'none','CSS development is retired');
     assert.equal(await page.locator('.film-negative img').first().evaluate(img=>getComputedStyle(img).filter),'none','Original image remains unfiltered');
@@ -165,7 +176,7 @@ try {
     await page.locator('.photo-card').nth(12).scrollIntoViewIfNeeded();
     await page.waitForFunction(()=>document.querySelectorAll('[data-film-developing]').length>0);
     const scrolling=await page.evaluate(()=>window.p4.developDurations());
-    assert.ok(scrolling.length&&scrolling.every(seconds=>seconds===0.6),'Scrolling uses a short reveal');
+    assert.ok(scrolling.length&&scrolling.every(seconds=>seconds===3.2),'Scrolling also uses full negative development');
     await page.evaluate(()=>window.p4.setActive(false));
     await page.waitForFunction(()=>document.querySelectorAll('[data-film-developing]').length===0);
     assert.equal(await page.locator('.film-develop-layer,[data-film-pending]').count(),0,'Stopping clears both developing and pending prints');
