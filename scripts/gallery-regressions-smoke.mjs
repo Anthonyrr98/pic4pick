@@ -68,7 +68,9 @@ try {
       return route.fulfill({ contentType: 'image/svg+xml',
         body: `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%"/></svg>` });
     }
-    if (url.origin === new URL(base).origin && !url.pathname.startsWith('/api/')) return route.continue();
+    if (url.origin === new URL(base).origin && !url.pathname.startsWith('/api/') && ['GET', 'HEAD'].includes(request.method())) {
+      return route.continue();
+    }
     return route.fulfill({ json: [] });
   });
   const page = await context.newPage();

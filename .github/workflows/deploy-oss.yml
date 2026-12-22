@@ -47,16 +47,19 @@ jobs:
           OSS_FRONTEND_BUCKET: ${{ vars.OSS_FRONTEND_BUCKET }}
           OSS_FRONTEND_REGION: oss-cn-beijing
         run: npm run deploy:oss -- --dry-run
-      - name: Publish assets, then HTML
+      - name: Install Chromium for production checks
+        run: npx playwright install --with-deps --only-shell chromium
+      - name: Publish, refresh CDN and verify production
         env:
           OSS_FRONTEND_BUCKET: ${{ vars.OSS_FRONTEND_BUCKET }}
           OSS_FRONTEND_REGION: oss-cn-beijing
           OSS_DEPLOY_ACCESS_KEY_ID: ${{ secrets.OSS_DEPLOY_ACCESS_KEY_ID }}
           OSS_DEPLOY_ACCESS_KEY_SECRET: ${{ secrets.OSS_DEPLOY_ACCESS_KEY_SECRET }}
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
         run: |
           latest_main=$(git ls-remote origin refs/heads/main | cut -f1)
           if [[ "$GITHUB_SHA" != "$latest_main" ]]; then
             echo '::error::This run no longer targets the latest commit on main.'
             exit 1
           fi
-          npm run deploy:oss
+          npm run deploy:oss -- --verify-live

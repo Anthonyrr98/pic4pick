@@ -53,6 +53,8 @@
     "react-router-dom": "7.18.3"
   },
   "devDependencies": {
+    "@alicloud/cdn20180510": "9.2.0",
+    "@alicloud/openapi-core": "1.0.11",
     "@eslint/js": "9.39.5",
     "@types/react": "19.2.18",
     "@types/react-dom": "19.2.7",

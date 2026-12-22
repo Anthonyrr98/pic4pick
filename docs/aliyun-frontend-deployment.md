@@ -36,13 +36,13 @@ VITE_AMAP_MAP_STYLE=amap://styles/whitesmoke
 
 上传脚本明确拒绝照片 Bucket，先上传资源，再上传 HTML，最后发布并校验首页。旧网站资源会保留，已有浏览器标签页仍能请求上一版资源。带哈希的资源设置一年不可变缓存，其他文件设置 `no-cache`；字体也随构建发布，避免依赖 Google Fonts。
 
-本机和 GitHub Actions 共用前端 Bucket 的 `_deploy/frontend-lock.ndjson`，同一时刻只有一路能上传。OSS 根据对象长度校验追加位置，同一位置只会接受一次加锁。发布结束后脚本追加释放记录。如果进程被强制终止导致锁未释放，先确认本机和 Actions 都已停止发布，再由管理员在 OSS 控制台删除该锁对象。前端 Bucket 需保持未开启版本控制。
+本机和 GitHub Actions 共用前端 Bucket 的 `_deploy/frontend-lock.ndjson`，同一时刻只有一路能发布。Actions 持有发布锁直到 CDN 刷新和线上验收结束。OSS 根据对象长度校验追加位置，同一位置只会接受一次加锁。如果进程被强制终止导致锁未释放，先确认本机和 Actions 都已停止发布，再由管理员在 OSS 控制台删除该锁对象。前端 Bucket 需保持未开启版本控制。
 
 空间场景使用 SharpDepth＋UniDepth 的后台预计算结果。访客不再下载模型或 WASM；构建和发布不需要下载空间模型。数据库迁移、GPU worker 与前端接入见 [空间场景](spatial-scenes.md)。
 
-发布完成后，在 CDN “刷新预热”中刷新 `https://pic.rlzhao.com/` 与 `https://pic.rlzhao.com/index.html`。旧哈希资源可在确定没有客户端再使用后另行清理。
+本机应急发布完成后，在 CDN「刷新预热」中刷新首页、`index.html` 和本次更新的固定路径资源。旧哈希资源可在确定没有客户端再使用后另行清理。
 
-## GitHub Actions（默认关闭）
+## GitHub Actions
 
 正式构建使用 `.env.production` 中的公开后台地址 `https://pic4pick-backend.onrender.com`，覆盖 `.env.local` 的本地开发地址。构建会拒绝缺失、非 HTTPS 或回环地址的 `VITE_API_BASE_URL`；CI 仍可通过环境变量覆盖为另一个正式 HTTPS 后端。发布检查需包含 `/api/health` 以及登录接口的 CORS 预检。
 
@@ -50,9 +50,9 @@ VITE_AMAP_MAP_STYLE=amap://styles/whitesmoke
 
 - Variables：`OSS_FRONTEND_BUCKET=pic4pick-web-rlzhao`。
 - Secrets：`OSS_DEPLOY_ACCESS_KEY_ID`、`OSS_DEPLOY_ACCESS_KEY_SECRET`，以及现有 Pages 工作流使用的 `VITE_*` 配置。自动构建也需要上述地图主题参数和高德 Web Key、安全密钥。
-- 创建只允许目标 Bucket 的 RAM 部署身份。脚本需要 `oss:GetBucketInfo`、`oss:GetBucketWebsite`（目标 Bucket）和 `oss:PutObject`、`oss:GetObject`（目标 Bucket 内对象）。发布锁使用同一组对象权限。
+- RAM 部署身份需要 `oss:GetBucketInfo`、`oss:GetBucketWebsite`（目标 Bucket）和 `oss:PutObject`、`oss:GetObject`（目标 Bucket 内对象）。发布锁使用同一组对象权限。CDN 只需 `pic.rlzhao.com` 的 `cdn:RefreshObjectCaches` 和 `cdn:DescribeRefreshTasks`。
 
-工作流在 `main` 更新或从 `main` 手动触发时发布，上传前检查当前提交仍是 `main` 最新版本。GitHub Actions 用于日常上线，本机命令可用于应急发布。CDN 刷新仍单独执行。原 GitHub Pages 工作流保留作为备用站点。
+工作流在 `main` 更新或从 `main` 手动触发时发布，上传前检查当前提交仍是 `main` 最新版本。OSS 校验通过后，Actions 刷新 CDN 首页和所有固定路径的构建资源，并等待刷新完成。随后检查公网首页和入口文件与本次构建一致、胶片边框文件可以加载、后端健康和登录 CORS 正常，最后用 Chromium 测试实际站点的图库和大图预览。浏览器测试使用临时数据。任何发布或验收步骤失败时，工作流标记失败。本机命令用于应急发布，GitHub Pages 保留为备用站点。
 
 ## 检查与回退
 

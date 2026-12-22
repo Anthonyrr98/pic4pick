@@ -1,4 +1,6 @@
 import { readdir, readFile, lstat } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import OSS from 'ali-oss';
@@ -7,6 +9,7 @@ import { withDeploymentLock } from './oss-frontend-lock.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dist = path.join(root, 'dist');
 const dryRun = process.argv.includes('--dry-run');
+const verifyLive = process.argv.includes('--verify-live');
 const bucket = process.env.OSS_FRONTEND_BUCKET;
 const region = process.env.OSS_FRONTEND_REGION || 'oss-cn-beijing';
 
@@ -62,8 +65,9 @@ if (!(await lstat(dist)).isDirectory()) throw new Error('Run npm run build first
 const files = await collect(dist);
 if (!files.includes('index.html')) throw new Error('Build is missing index.html.');
 const html = await readFile(path.join(dist, 'index.html'), 'utf8');
-for (const match of html.matchAll(/(?:src|href)="\/(assets\/[^"?#]+)"/g)) {
-  if (!files.includes(match[1])) throw new Error(`Missing entry asset: ${match[1]}`);
+const entryAssets = new Set([...html.matchAll(/(?:src|href)="\/(assets\/[^"?#]+)"/g)].map(match => match[1]));
+for (const key of entryAssets) {
+  if (!files.includes(key)) throw new Error(`Missing entry asset: ${key}`);
 }
 
 function headersFor(key) {
@@ -79,16 +83,31 @@ function headersFor(key) {
 console.log(`Frontend destination: oss://${bucket}/ (${region})`);
 console.log(`Validated ${files.length} files. HTML will be published last.`);
 
+async function runBrowserCheck(site) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('OSS_DEPLOY_')));
+  const child = spawn(process.execPath, ['scripts/gallery-regressions-smoke.mjs'], {
+    cwd: root, stdio: 'inherit', env: { ...env, UI_BASE_URL: site },
+  });
+  const [status, signal] = await once(child, 'exit');
+  if (status !== 0) throw new Error(`Production browser check failed (${signal ?? status}).`);
+}
+
 async function publish() {
   if (dryRun) {
     console.log('Dry run complete. No cloud credentials or writes were used.');
   } else {
     const accessKeyId = process.env.OSS_DEPLOY_ACCESS_KEY_ID;
     const accessKeySecret = process.env.OSS_DEPLOY_ACCESS_KEY_SECRET;
+    const securityToken = process.env.OSS_DEPLOY_SECURITY_TOKEN || undefined;
     if (!accessKeyId || !accessKeySecret) throw new Error('Set OSS_DEPLOY_ACCESS_KEY_ID and OSS_DEPLOY_ACCESS_KEY_SECRET.');
+    const backend = process.env.VITE_API_BASE_URL;
+    if (verifyLive && (!backend || new URL(backend).protocol !== 'https:')) {
+      throw new Error('Set the production HTTPS VITE_API_BASE_URL before running live verification.');
+    }
+    const live = verifyLive ? await import('./oss-frontend-cdn.mjs') : null;
     const client = new OSS({
       bucket, region, accessKeyId, accessKeySecret,
-      stsToken: process.env.OSS_DEPLOY_SECURITY_TOKEN || undefined,
+      stsToken: securityToken,
       secure: true,
       timeout: 120_000,
     });
@@ -121,13 +140,20 @@ async function publish() {
       await client.put('index.html', path.join(dist, 'index.html'), { headers: headersFor('index.html') });
       const deployed = await client.get('index.html');
       if (!deployed.content.equals(Buffer.from(html))) throw new Error('Uploaded index.html does not match the build.');
+      console.log(`Published and verified ${files.length} files on OSS.`);
+      if (live) {
+        await live.refreshAndVerifyFrontend({
+          credentials: { accessKeyId, accessKeySecret, securityToken }, dist, files, entryAssets, headersFor, backend,
+        });
+        await runBrowserCheck(live.publicSite);
+      }
     });
-    console.log(`Published and verified ${files.length} files. Refresh CDN / and /index.html after publishing.`);
+    if (!live) console.log('Refresh CDN / and /index.html after publishing.');
   }
 }
 
 await publish().catch(error => {
   // SDK errors can contain signed URLs and request headers. Do not print them.
-  console.error(error.code ? `OSS deployment failed (${error.code}, HTTP ${error.status || 'unknown'}). Check bucket permissions and configuration.` : error.message);
+  console.error(error.code ? `Frontend deployment failed (${error.code}, HTTP ${error.status || 'unknown'}).` : error.message);
   process.exitCode = 1;
 });
