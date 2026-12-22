@@ -174,16 +174,19 @@ final class GalleryStore: ObservableObject {
         if let filter { result = result.filter { $0.isFilm == (filter == .film) } }
         if filter == .random {
             result.sort { randomRanks[$0.id, default: .max] < randomRanks[$1.id, default: .max] }
-        } else if let coordinate {
-            result = result.filter(\.hasCoordinate).map { photo in
-                (photo: photo, distance: photo.distance(latitude: coordinate.latitude, longitude: coordinate.longitude))
-            }.sorted {
-                filter == .nearby ? $0.distance < $1.distance : $0.distance > $1.distance
-            }.map(\.photo)
-        } else {
-            result.sort { (catalog.summaries[$0.id]?.time ?? 0) > (catalog.summaries[$1.id]?.time ?? 0) }
+            return result
         }
-        return result
+        if let coordinate {
+            let located = result.filter(\.hasCoordinate)
+            if !located.isEmpty {
+                return located.map { photo in
+                    (photo: photo, distance: photo.distance(latitude: coordinate.latitude, longitude: coordinate.longitude))
+                }.sorted {
+                    filter == .nearby ? $0.distance < $1.distance : $0.distance > $1.distance
+                }.map(\.photo)
+            }
+        }
+        return result.sorted { (catalog.summaries[$0.id]?.time ?? 0) > (catalog.summaries[$1.id]?.time ?? 0) }
     }
 
     func invalidatePublicCache() {
