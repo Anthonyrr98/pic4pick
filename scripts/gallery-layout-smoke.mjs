@@ -213,7 +213,7 @@ try {
     }));
   });
   const stocks=['Fuji C200','Kodak Gold 200','富士一次性相机','FUJIFILM SIMPLE ACE 400'];
-  const photos=Array.from({length:18},(_,i)=>({id:'p4-'+i,title:'P4 '+i,status:'approved',hidden:false,
+  const photos=Array.from({length:26},(_,i)=>({id:'p4-'+i,title:'P4 '+i,status:'approved',hidden:false,
     category:i<8?'film':'latest',film_stock:i<8?stocks[i%4]:'',created_at:new Date(2025,0,i+1).toISOString(),
     image_url:'https://p4-images.invalid/'+i+'.svg'}));
   await context.route('https://p4-data.invalid/**',route=>route.fulfill({json:[]}));

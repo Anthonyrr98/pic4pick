@@ -3,7 +3,7 @@ import { useState } from 'react';
 export const filmDesktop = '/images/film-desktop.png';
 export const filmControls = '/film-frames/35mm-controls.png';
 
-// Only the seven bundled artworks are cached here, never user photos.
+// Cache the bundled film artwork here.
 const missed = new Set<string>();
 const warmed = new Set<string>();
 const pending = new Map<string, Promise<void>>();

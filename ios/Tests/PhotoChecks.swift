@@ -12,11 +12,26 @@ struct PhotoChecks {
         for (stock, expected) in [("Fuji C200", "fuji-c200"), ("  fuji c200  ", "fuji-c200"),
             ("Kodak Gold 200", "kodak-gold-200"), ("富士一次性相机", "fuji-simple-ace"),
             ("富士胶片一次性相机", "fuji-simple-ace"), ("FUJIFILM SIMPLE ACE 400", "fuji-simple-ace"),
+            ("FOMAPAN 400", "fomapan-400"), ("Foma Pan 400 Action", "fomapan-400"),
+            ("Kodak UltraMax 400", "kodak-ultramax-400"), ("柯达全能 400", "kodak-ultramax-400"),
+            ("科达全能400", "kodak-ultramax-400"),
             ("未知胶卷", "")] {
             let value = try photo(["film_stock": stock, "category": "film"])
             precondition(value.frameStock == expected, "胶卷映射错误: \(stock)")
             precondition(value.isFilm)
         }
+        for (legacyName, officialName) in [("富士一次性相机", "FUJIFILM SIMPLE ACE 400"),
+            ("富士胶片一次性相机", "FUJIFILM SIMPLE ACE 400"), ("Foma Pan 400 Action", "FOMAPAN 400"),
+            ("柯达全能 400", "Kodak UltraMax 400"), ("科达全能400", "Kodak UltraMax 400"),
+            ("fujifilm c200", "Fuji C200")] {
+            let value = try photo(["film_stock": legacyName, "category": "film"])
+            precondition(value.filmStock == officialName, "胶卷名称错误: \(legacyName)")
+            precondition(value.frameStock != "")
+        }
+        let legacyChinese = try photo(["tags": "film_stock:富士一次性相机"])
+        precondition(legacyChinese.badge == "FUJIFILM SIMPLE ACE 400")
+        precondition(Photo.filmStockPresets == ["Kodak UltraMax 400", "FOMAPAN 400",
+            "FUJIFILM SIMPLE ACE 400", "Fuji C200", "Kodak Gold 200"])
         let legacy = try photo(["tags": "城市, film_stock:Kodak Gold 200"])
         precondition(legacy.badge == "城市")
         precondition(legacy.categoryLabel == "胶片")

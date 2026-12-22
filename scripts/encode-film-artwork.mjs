@@ -12,6 +12,8 @@ const assets = [
   'film-frames/fuji-c200',
   'film-frames/kodak-gold-200',
   'film-frames/fuji-simple-ace',
+  'film-frames/fomapan-400',
+  'film-frames/kodak-ultramax-400',
 ];
 
 for (const name of assets) {

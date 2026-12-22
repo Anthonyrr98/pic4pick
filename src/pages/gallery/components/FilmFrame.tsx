@@ -30,49 +30,29 @@ const frames: Record<'landscape' | 'portrait', FrameArtwork> = {
   },
 };
 
-const fujiC200Frames: Record<'landscape' | 'portrait', FrameArtwork> = {
-  landscape: {
-    src: '/film-frames/fuji-c200.png', width: 1536, height: 1024,
-    edges: { top: '0 0 1536 160', bottom: '0 856 1536 168' },
-  },
-  portrait: {
-    src: '/film-frames/fuji-c200.png', width: 1024, height: 1536,
-    sourceWidth: 1536, sourceHeight: 1024,
-    transform: 'translate(1024 0) rotate(90)',
-    edges: { right: '864 0 160 1536', left: '0 0 168 1536' },
-  },
-};
-
-const kodakGold200Frames: Record<'landscape' | 'portrait', FrameArtwork> = {
-  landscape: {
-    src: '/film-frames/kodak-gold-200.png', width: 1536, height: 1024,
-    edges: { top: '0 0 1536 160', bottom: '0 842 1536 182' },
-  },
-  portrait: {
-    src: '/film-frames/kodak-gold-200.png', width: 1024, height: 1536,
-    sourceWidth: 1536, sourceHeight: 1024,
-    transform: 'translate(1024 0) rotate(90)',
-    edges: { right: '864 0 160 1536', left: '0 0 182 1536' },
-  },
-};
-
-const fujiSimpleAceFrames: Record<'landscape' | 'portrait', FrameArtwork> = {
-  landscape: {
-    src: '/film-frames/fuji-simple-ace.png', width: 1536, height: 1024,
-    edges: { top: '0 0 1536 160', bottom: '0 826 1536 198' },
-  },
-  portrait: {
-    src: '/film-frames/fuji-simple-ace.png', width: 1024, height: 1536,
-    sourceWidth: 1536, sourceHeight: 1024,
-    transform: 'translate(1024 0) rotate(90)',
-    edges: { right: '864 0 160 1536', left: '0 0 198 1536' },
-  },
-};
+function stockFrame(src: string, top: number, bottom: number) {
+  const width = 1536;
+  const height = 1024;
+  const artwork: Record<'landscape' | 'portrait', FrameArtwork> = {
+    landscape: {
+      src, width, height,
+      edges: { top: `0 0 ${width} ${top}`, bottom: `0 ${height - bottom} ${width} ${bottom}` },
+    },
+    portrait: {
+      src, width: height, height: width, sourceWidth: width, sourceHeight: height,
+      transform: `translate(${height} 0) rotate(90)`,
+      edges: { right: `${height - top} 0 ${top} ${width}`, left: `0 0 ${bottom} ${width}` },
+    },
+  };
+  return { artwork, top, bottom, width };
+}
 
 const stockFrames = {
-  'fuji-c200': fujiC200Frames,
-  'kodak-gold-200': kodakGold200Frames,
-  'fuji-simple-ace': fujiSimpleAceFrames,
+  'fuji-c200': stockFrame('/film-frames/fuji-c200.png', 160, 168),
+  'kodak-gold-200': stockFrame('/film-frames/kodak-gold-200.png', 160, 182),
+  'fuji-simple-ace': stockFrame('/film-frames/fuji-simple-ace.png', 160, 198),
+  'fomapan-400': stockFrame('/film-frames/fomapan-400.png', 144, 140),
+  'kodak-ultramax-400': stockFrame('/film-frames/kodak-ultramax-400.png', 128, 129),
 };
 
 export const getFilmFrameStock = (filmStock = '') => {
@@ -80,12 +60,18 @@ export const getFilmFrameStock = (filmStock = '') => {
   if (/^fuji\s*c200$/i.test(stock)) return 'fuji-c200';
   if (/^kodak\s+gold\s*200$/i.test(stock)) return 'kodak-gold-200';
   if (/^富士(?:胶片)?一次性相机$|^(?:fuji(?:film)?\s+)?simple\s*ace(?:\s*400)?$/i.test(stock)) return 'fuji-simple-ace';
+  if (/^foma\s*pan\s*400(?:\s+action)?$/i.test(stock)) return 'fomapan-400';
+  if (/^(?:[柯科]达\s*)?全能\s*400$|^(?:kodak\s*)?ultra\s*max\s*400$/i.test(stock)) return 'kodak-ultramax-400';
   return '';
 };
 
+export function getFilmFrameEdgeRatio(stock: ReturnType<typeof getFilmFrameStock>) {
+  return stock ? stockFrames[stock].bottom / stockFrames[stock].top : undefined;
+}
+
 function artworkFor(filmStock: string) {
   const stock = getFilmFrameStock(filmStock);
-  return stock ? stockFrames[stock] : frames;
+  return stock ? stockFrames[stock].artwork : frames;
 }
 
 export function preloadFilmArtwork(filmStocks: readonly string[] = []) {
@@ -186,9 +172,16 @@ export function FilmFrame({ enabled, aspectRatio, filmStock = '', children }: {
   if (!enabled) return <>{children}</>;
   const orientation = filmFrameOrientation(aspectRatio);
   const stock = getFilmFrameStock(filmStock);
+  const strip = stock ? stockFrames[stock] : null;
+  const style = {
+    '--film-photo-ratio': aspectRatio,
+    '--film-strip-width': strip?.width,
+    '--film-strip-top': strip?.top,
+    '--film-strip-bottom': strip?.bottom,
+  } as CSSProperties;
   return (
-    <div className={`film-negative film-negative--${orientation}${stock ? ` film-negative--${stock}` : ''}`}
-      style={{ '--film-photo-ratio': aspectRatio } as CSSProperties}>
+    <div className={`film-negative film-negative--${orientation}${stock ? ` film-negative--stock film-negative--${stock}` : ''}`}
+      style={style}>
       {children}
       <FilmFrameEdges orientation={orientation} filmStock={filmStock} />
     </div>

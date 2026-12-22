@@ -54,7 +54,7 @@ struct CollectionPhotosView: View {
     @State private var selected: PhotoSelection?
     @State private var sourceScope = UUID()
     var body: some View {
-        let photos = photoIDs.compactMap { store.photo(withID: $0) }
+        let photos = photoIDs.compactMap { store.photo(withID: $0) }.filter { !$0.isFilm }
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text(title).font(.system(.largeTitle, design: .serif))

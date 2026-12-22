@@ -310,7 +310,7 @@ struct AdminPhotoFields: View {
     @EnvironmentObject private var admin: AdminStore
     @Binding var draft: PhotoDraft
     @State private var map = false
-    private var stocks: [String] { Array(Set(["Fuji C200", "Kodak Gold 200", "富士一次性相机"] + admin.photos.map(\.filmStock).filter { !$0.isEmpty })).sorted() }
+    private var stocks: [String] { Array(Set(Photo.filmStockPresets + admin.photos.map(\.filmStock).filter { !$0.isEmpty })).sorted() }
     var body: some View {
         Section("作品信息") {
             TextField("标题", text: $draft.title)

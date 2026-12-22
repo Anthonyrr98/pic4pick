@@ -93,41 +93,18 @@
   --film-edge-bottom: 9.084cqw;
   --film-edge-left: 3.198cqw;
 }
-.film-negative--fuji-c200.film-negative--landscape {
-  --film-edge-top: 10.4167cqw;
-  --film-edge-bottom: 10.9375cqw;
+.film-negative--stock.film-negative--landscape {
+  --film-edge-top: calc(100cqw * var(--film-strip-top) / var(--film-strip-width));
+  --film-edge-bottom: calc(100cqw * var(--film-strip-bottom) / var(--film-strip-width));
   --film-edge-left: 0px;
   --film-edge-right: 0px;
 }
-.film-negative--fuji-c200.film-negative--portrait {
+.film-negative--stock.film-negative--portrait {
+  --film-framed-width: calc(var(--film-strip-width) * var(--film-photo-ratio) + var(--film-strip-top) + var(--film-strip-bottom));
   --film-edge-top: 0px;
   --film-edge-bottom: 0px;
-  --film-edge-left: calc(100cqw * 168 / (1536 * var(--film-photo-ratio) + 328));
-  --film-edge-right: calc(100cqw * 160 / (1536 * var(--film-photo-ratio) + 328));
-}
-.film-negative--kodak-gold-200.film-negative--landscape {
-  --film-edge-top: 10.4167cqw;
-  --film-edge-bottom: 11.84896cqw;
-  --film-edge-left: 0px;
-  --film-edge-right: 0px;
-}
-.film-negative--kodak-gold-200.film-negative--portrait {
-  --film-edge-top: 0px;
-  --film-edge-bottom: 0px;
-  --film-edge-left: calc(100cqw * 182 / (1536 * var(--film-photo-ratio) + 342));
-  --film-edge-right: calc(100cqw * 160 / (1536 * var(--film-photo-ratio) + 342));
-}
-.film-negative--fuji-simple-ace.film-negative--landscape {
-  --film-edge-top: 10.4167cqw;
-  --film-edge-bottom: 12.890625cqw;
-  --film-edge-left: 0px;
-  --film-edge-right: 0px;
-}
-.film-negative--fuji-simple-ace.film-negative--portrait {
-  --film-edge-top: 0px;
-  --film-edge-bottom: 0px;
-  --film-edge-left: calc(100cqw * 198 / (1536 * var(--film-photo-ratio) + 358));
-  --film-edge-right: calc(100cqw * 160 / (1536 * var(--film-photo-ratio) + 358));
+  --film-edge-left: calc(100cqw * var(--film-strip-bottom) / var(--film-framed-width));
+  --film-edge-right: calc(100cqw * var(--film-strip-top) / var(--film-framed-width));
 }
 .film-negative-edge { position: absolute; display: block; pointer-events: none; z-index: 2; }
 .film-negative-edge--top { top: 0; left: 0; width: 100%; height: var(--film-edge-top); }
@@ -629,21 +606,19 @@
 }
 
 /* Stock artwork has perforations on two sides, with no extra side border. */
-:root[data-theme='darkroom'] .lightbox-panel--kodak-gold-200 { --film-strip-edge-ratio: 1.1375; }
-:root[data-theme='darkroom'] .lightbox-panel--fuji-simple-ace { --film-strip-edge-ratio: 1.2375; }
-:root[data-theme='darkroom'] .lightbox-panel--film:is(.lightbox-panel--fuji-c200, .lightbox-panel--kodak-gold-200, .lightbox-panel--fuji-simple-ace):not(.lightbox-panel--film-portrait) {
+:root[data-theme='darkroom'] .lightbox-panel--film.lightbox-panel--stock-film:not(.lightbox-panel--film-portrait) {
   --film-edge-left: 0px;
   --film-edge-right: 0px;
-  --film-edge-bottom: calc(var(--film-edge-top) * var(--film-strip-edge-ratio, 1.05));
+  --film-edge-bottom: calc(var(--film-edge-top) * var(--film-strip-edge-ratio));
 }
-:root[data-theme='darkroom'] .lightbox-panel--film-portrait:is(.lightbox-panel--fuji-c200, .lightbox-panel--kodak-gold-200, .lightbox-panel--fuji-simple-ace) {
+:root[data-theme='darkroom'] .lightbox-panel--film-portrait.lightbox-panel--stock-film {
   --film-edge-top: 0px;
   --film-edge-bottom: 0px;
   --film-edge-right: clamp(28px, 3.6vw, 48px);
-  --film-edge-left: calc(var(--film-edge-right) * var(--film-strip-edge-ratio, 1.05));
+  --film-edge-left: calc(var(--film-edge-right) * var(--film-strip-edge-ratio));
 }
 @media (max-width: 768px) {
-  :root[data-theme='darkroom'] .lightbox-panel--film-portrait:is(.lightbox-panel--fuji-c200, .lightbox-panel--kodak-gold-200, .lightbox-panel--fuji-simple-ace) {
+  :root[data-theme='darkroom'] .lightbox-panel--film-portrait.lightbox-panel--stock-film {
     --film-edge-right: 22px;
   }
 }

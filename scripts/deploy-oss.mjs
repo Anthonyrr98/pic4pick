@@ -2,6 +2,7 @@ import { readdir, readFile, lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import OSS from 'ali-oss';
+import { withDeploymentLock } from './oss-frontend-lock.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const dist = path.join(root, 'dist');
@@ -76,7 +77,8 @@ function headersFor(key) {
 }
 
 console.log(`Frontend destination: oss://${bucket}/ (${region})`);
-console.log(`Validated ${files.length} files. HTML will be published last; no remote objects will be deleted.`);
+console.log(`Validated ${files.length} files. HTML will be published last.`);
+
 async function publish() {
   if (dryRun) {
     console.log('Dry run complete. No cloud credentials or writes were used.');
@@ -94,24 +96,32 @@ async function publish() {
     if (info.bucket.Location !== region) throw new Error('Bucket region does not match OSS_FRONTEND_REGION.');
     const acl = info.bucket.AccessControlList?.Grant;
     if (acl === 'public-read-write') throw new Error('Refusing to deploy to a publicly writable bucket.');
+    if (info.bucket.Versioning === 'Enabled' || info.bucket.Versioning === 'Suspended') {
+      throw new Error('The frontend deployment lock requires a bucket without OSS versioning.');
+    }
 
     const website = await client.getBucketWebsite(bucket);
     if (website.index !== 'index.html') throw new Error('Configure the bucket website default index as index.html first.');
 
-    const assets = files.filter(key => !key.endsWith('.html'));
-    let next = 0;
-    await Promise.all(Array.from({ length: Math.min(4, assets.length) }, async () => {
-      while (next < assets.length) {
-        const key = assets[next++];
+    await withDeploymentLock(client, async () => {
+      const assets = files.filter(key => !key.endsWith('.html'));
+      let next = 0;
+      // Settle all upload workers before releasing the lock, even if one fails.
+      const uploads = await Promise.allSettled(Array.from({ length: Math.min(4, assets.length) }, async () => {
+        while (next < assets.length) {
+          const key = assets[next++];
+          await client.put(key, path.join(dist, key), { headers: headersFor(key) });
+        }
+      }));
+      const failed = uploads.find(result => result.status === 'rejected');
+      if (failed) throw failed.reason;
+      for (const key of files.filter(key => key.endsWith('.html') && key !== 'index.html')) {
         await client.put(key, path.join(dist, key), { headers: headersFor(key) });
       }
-    }));
-    for (const key of files.filter(key => key.endsWith('.html') && key !== 'index.html')) {
-      await client.put(key, path.join(dist, key), { headers: headersFor(key) });
-    }
-    await client.put('index.html', path.join(dist, 'index.html'), { headers: headersFor('index.html') });
-    const deployed = await client.get('index.html');
-    if (!deployed.content.equals(Buffer.from(html))) throw new Error('Uploaded index.html does not match the build.');
+      await client.put('index.html', path.join(dist, 'index.html'), { headers: headersFor('index.html') });
+      const deployed = await client.get('index.html');
+      if (!deployed.content.equals(Buffer.from(html))) throw new Error('Uploaded index.html does not match the build.');
+    });
     console.log(`Published and verified ${files.length} files. Refresh CDN / and /index.html after publishing.`);
   }
 }

@@ -78,7 +78,7 @@ struct Photo: Identifiable, Codable, Equatable, Sendable {
         camera = text(.camera); lens = text(.lens); focal = text(.focal)
         aperture = text(.aperture); shutter = text(.shutter); iso = text(.iso)
         let explicit = text(.filmStock).trimmingCharacters(in: .whitespacesAndNewlines)
-        filmStock = explicit.isEmpty ? Self.legacyFilmStock(tags) : explicit
+        filmStock = Self.canonicalFilmStock(explicit.isEmpty ? Self.legacyFilmStock(tags) : explicit)
         let rawCategory = text(.category).trimmingCharacters(in: .whitespacesAndNewlines)
         category = !filmStock.isEmpty || ["film", "胶片"].contains(rawCategory.lowercased()) ? "film" : rawCategory
         // Keep raw tags for round trips. The resolved stock is indexed separately.
@@ -91,6 +91,8 @@ struct Photo: Identifiable, Codable, Equatable, Sendable {
         case "fuji-simple-ace": aliases = "富士一次性相机 富士胶片一次性相机 FUJIFILM SIMPLE ACE 400"
         case "fuji-c200": aliases = "Fuji C200 FujiC200"
         case "kodak-gold-200": aliases = "Kodak Gold 200 Gold200"
+        case "fomapan-400": aliases = "FOMAPAN 400 Foma Pan 400 Fomapan 400 Action"
+        case "kodak-ultramax-400": aliases = "柯达全能 400 科达全能 400 Kodak UltraMax 400"
         default: aliases = ""
         }
         searchable = [title, location, country, camera, lens, filmStock, searchableTags, aliases].joined(separator: " ")
@@ -113,6 +115,30 @@ struct Photo: Identifiable, Codable, Equatable, Sendable {
             }
         }
         return ""
+    }
+
+    // Keep upload/edit choices and displayed stock names in the same official
+    // English spelling as the website. Older rows and typed Chinese aliases
+    // resolve to these names; frame matching below still accepts every alias.
+    static let filmStockPresets = [
+        "Kodak UltraMax 400", "FOMAPAN 400", "FUJIFILM SIMPLE ACE 400", "Fuji C200", "Kodak Gold 200",
+    ]
+
+    static func canonicalFilmStock(_ value: String) -> String {
+        let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return "" }
+        let key = name.lowercased().filter { !$0.isWhitespace }
+        switch key {
+        case "fujic200", "fujifilmc200", "fujicolorc200": return "Fuji C200"
+        case "kodakgold200": return "Kodak Gold 200"
+        case "富士一次性相机", "富士胶片一次性相机", "fujifilmsimpleace400", "fujisimpleace400",
+             "simpleace400", "fujifilmsimpleace", "fujisimpleace", "simpleace":
+            return "FUJIFILM SIMPLE ACE 400"
+        case "fomapan400", "fomapan400action": return "FOMAPAN 400"
+        case "柯达全能400", "科达全能400", "全能400", "kodakultramax400", "ultramax400":
+            return "Kodak UltraMax 400"
+        default: return name
+        }
     }
 
     var isPublic: Bool { status == "approved" && !hidden }
@@ -167,7 +193,9 @@ struct Photo: Identifiable, Codable, Equatable, Sendable {
         let patterns = [
             ("^fuji\\s*c200$", "fuji-c200"),
             ("^kodak\\s+gold\\s*200$", "kodak-gold-200"),
-            ("^富士(?:胶片)?一次性相机$|^(?:fuji(?:film)?\\s+)?simple\\s*ace(?:\\s*400)?$", "fuji-simple-ace")
+            ("^富士(?:胶片)?一次性相机$|^(?:fuji(?:film)?\\s+)?simple\\s*ace(?:\\s*400)?$", "fuji-simple-ace"),
+            ("^foma\\s*pan\\s*400(?:\\s+action)?$", "fomapan-400"),
+            ("^(?:[柯科]达\\s*)?全能\\s*400$|^(?:kodak\\s*)?ultra\\s*max\\s*400$", "kodak-ultramax-400")
         ]
         return patterns.first { stock.range(of: $0.0, options: [.regularExpression, .caseInsensitive]) != nil }?.1 ?? ""
     }

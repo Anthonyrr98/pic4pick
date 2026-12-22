@@ -3,6 +3,7 @@
  */
 
 import { GalleryPhoto } from './photoDataUtils';
+import { isFilmPhoto } from './photoCategories';
 import { getTimeValue } from './timeUtils';
 
 export type FilterType = 'latest' | 'film' | 'random' | 'nearby' | 'far';
@@ -15,16 +16,6 @@ export interface BrowserLocation {
 // 按最新排序
 const sortByLatest = (list: GalleryPhoto[]): GalleryPhoto[] =>
   [...list].sort((a, b) => getTimeValue(b) - getTimeValue(a));
-
-// 按胶片筛选（仅返回胶片相关照片）
-const sortByFilm = (list: GalleryPhoto[]): GalleryPhoto[] => {
-  return sortByLatest(
-    list.filter((photo) => {
-      const category = String(photo.category || '').trim().toLowerCase();
-      return category === 'film' || category === '胶片';
-    })
-  );
-};
 
 // Shuffle IDs once per visit. Counts and metadata still come from the live rows.
 export const createRandomOrder = (list: GalleryPhoto[]): Map<string, number> => {
@@ -88,23 +79,20 @@ export const filterAndSortPhotos = (
 ): GalleryPhoto[] => {
   if (!allPhotos || allPhotos.length === 0) return [];
 
+  const photos = allPhotos.filter(photo => isFilmPhoto(photo) === (filterType === 'film'));
   switch (filterType) {
-    case 'film':
-      return sortByFilm(allPhotos);
-    case 'latest':
-      return sortByLatest(allPhotos);
     case 'random': {
-      const ranks = randomOrder ?? createRandomOrder(allPhotos);
+      const ranks = randomOrder ?? createRandomOrder(photos);
       // Newly published photos follow the current sequence until the next shuffle.
-      return [...allPhotos].sort((a, b) =>
+      return photos.sort((a, b) =>
         (ranks.get(a.id) ?? ranks.size) - (ranks.get(b.id) ?? ranks.size));
     }
     case 'nearby':
-      return sortByNearby(allPhotos, browserLocation, calculateDistance);
+      return sortByNearby(photos, browserLocation, calculateDistance);
     case 'far':
-      return sortByFar(allPhotos, browserLocation, calculateDistance);
+      return sortByFar(photos, browserLocation, calculateDistance);
     default:
-      return sortByLatest(allPhotos);
+      return sortByLatest(photos);
   }
 };
 

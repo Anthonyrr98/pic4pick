@@ -58,12 +58,22 @@ enum SpatialMath {
         return hypot(next.x - previous.x, next.y - previous.y) < 0.012 ? nil : next
     }
     // Padding matches ImageCache.compose. Used to leave film artwork stationary.
+    static func filmStripHeights(for stock: String) -> (top: Double, bottom: Double) {
+        switch stock {
+        case "fuji-c200": (160, 168)
+        case "kodak-gold-200": (160, 182)
+        case "fomapan-400": (144, 140)
+        case "kodak-ultramax-400": (128, 129)
+        default: (160, 198)
+        }
+    }
+
     static func frameInsets(width: Double, height: Double, film: Bool, stock: String) -> (top: Double, left: Double, bottom: Double, right: Double) {
         guard film else { return (0, 0, 0, 0) }
         if !stock.isEmpty {
-            let bottom = stock == "fuji-c200" ? 168.0 : stock == "kodak-gold-200" ? 182.0 : 198.0
+            let (top, bottom) = filmStripHeights(for: stock)
             let factor = max(width, height) / 1536
-            return height >= width ? (0, bottom * factor, 0, 160 * factor) : (160 * factor, 0, bottom * factor, 0)
+            return height > width ? (0, bottom * factor, 0, top * factor) : (top * factor, 0, bottom * factor, 0)
         }
         if height >= width {
             let factor = width / 630

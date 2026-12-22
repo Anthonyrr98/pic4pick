@@ -31,6 +31,12 @@ struct SpatialChecks {
         close(c200.top, 160); close(c200.bottom, 168); close(c200.left, 0)
         let ace = SpatialMath.frameInsets(width: 1024, height: 1536, film: true, stock: "fuji-simple-ace")
         close(ace.left, 198); close(ace.right, 160); close(ace.top, 0)
+        for (stock, top, bottom) in [("fomapan-400", 144.0, 140.0), ("kodak-ultramax-400", 128.0, 129.0)] {
+            let landscape = SpatialMath.frameInsets(width: 1536, height: 1024, film: true, stock: stock)
+            close(landscape.top, top); close(landscape.bottom, bottom); close(landscape.left + landscape.right, 0)
+            let portrait = SpatialMath.frameInsets(width: 1024, height: 1536, film: true, stock: stock)
+            close(portrait.left, bottom); close(portrait.right, top); close(portrait.top + portrait.bottom, 0)
+        }
         let defaultPortrait = SpatialMath.frameInsets(width: 630, height: 1276, film: true, stock: "")
         close(defaultPortrait.left, 134); close(defaultPortrait.right, 132); close(defaultPortrait.top, 65)
         let unframed = SpatialMath.frameInsets(width: 1600, height: 900, film: false, stock: "")

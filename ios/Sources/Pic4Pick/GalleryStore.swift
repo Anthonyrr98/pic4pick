@@ -171,7 +171,7 @@ final class GalleryStore: ObservableObject {
             result = result.filter { (filter != nil || favorites.contains($0.id)) &&
                 query.matches($0.searchable) }
         }
-        if filter == .film { result = result.filter(\.isFilm) }
+        if let filter { result = result.filter { $0.isFilm == (filter == .film) } }
         if filter == .random {
             result.sort { randomRanks[$0.id, default: .max] < randomRanks[$1.id, default: .max] }
         } else if let coordinate {

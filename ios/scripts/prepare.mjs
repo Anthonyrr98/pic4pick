@@ -45,10 +45,10 @@ if (!isPublic) throw new Error('只允许 Supabase publishable 或 anon key；�
 const resources = path.join(root, 'ios/Sources/Pic4Pick/Resources');
 await mkdir(resources, { recursive: true });
 await writeFile(path.join(resources, 'ClientConfig.json'), JSON.stringify(config, null, 2) + '\n');
-for (const name of ['135-landscape', '135-portrait', 'fuji-c200', 'kodak-gold-200', 'fuji-simple-ace']) {
+for (const name of ['135-landscape', '135-portrait', 'fuji-c200', 'kodak-gold-200', 'fuji-simple-ace', 'fomapan-400', 'kodak-ultramax-400']) {
   await copyFile(path.join(root, `public/film-frames/${name}.png`), path.join(resources, `${name}.png`));
 }
-console.log('已生成 iOS 公开客户端配置，并同步 5 张原始胶片边框。');
+console.log('已生成 iOS 公开客户端配置，并同步原始胶片边框。');
 const { MAP_STYLE_PRESETS } = await import(pathToFileURL(path.join(root, 'packages/shared/mapStylePresets.ts')).href);
 await writeFile(path.join(resources, 'AdminMapPresets.json'), JSON.stringify(MAP_STYLE_PRESETS.map(
   ({ id, label, kind, rasterStyle, amapStyle }) => ({ id, label, kind, rasterStyle, amapStyle })), null, 2) + '\n');

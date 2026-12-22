@@ -205,9 +205,9 @@ actor ImageCache {
     private func compose(_ photo: UIImage, artwork: CGImage, stock: String, portrait: Bool) -> UIImage {
         let top: CGRect, bottom: CGRect, left: CGRect?, right: CGRect?
         if !stock.isEmpty {
-            let y: CGFloat = stock == "fuji-c200" ? 856 : stock == "kodak-gold-200" ? 842 : 826
-            top = CGRect(x: 0, y: 0, width: 1536, height: 160)
-            bottom = CGRect(x: 0, y: y, width: 1536, height: 1024 - y)
+            let strips = SpatialMath.filmStripHeights(for: stock)
+            top = CGRect(x: 0, y: 0, width: 1536, height: strips.top)
+            bottom = CGRect(x: 0, y: 1024 - strips.bottom, width: 1536, height: strips.bottom)
             left = nil; right = nil
         } else if portrait {
             top = CGRect(x: 64, y: 65, width: 896, height: 65)

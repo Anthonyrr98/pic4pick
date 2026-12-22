@@ -4,7 +4,7 @@ import '../../App.css';
 import './galleryBackdrop.css';
 import './photoLightbox.css';
 import { getSupabaseClient } from '../../utils/supabaseClient';
-import { getFilmStockFromPhoto } from '../../utils/photoCategories';
+import { getFilmStockFromPhoto, isFilmPhoto } from '../../utils/photoCategories';
 import {
   BRAND_LOGO_EVENT,
   BRAND_LOGO_STORAGE_KEY,
@@ -131,6 +131,7 @@ export function GalleryPage() {
   } = usePhotoData(supabase);
   const { approvedPhotos, likedPhotoIds, handleToggleLike, likeError } = useLikePhoto(supabase, rows, setApprovedPhotos);
   const allPhotos = useMemo(() => approvedPhotos.filter((p) => !p.hidden), [approvedPhotos]);
+  const nonFilmPhotos = useMemo(() => allPhotos.filter(photo => !isFilmPhoto(photo)), [allPhotos]);
   const [randomOrder, setRandomOrder] = useState(null);
 
   // 鈹€鈹€ 瑙嗗浘 & 绛涢€夌姸鎬?
@@ -198,15 +199,15 @@ export function GalleryPage() {
     prepareLayoutRef.current?.(filter, animate);
     // Commit the new filter and its first page together, before Flip measures.
     setDisplayedCount(12);
-    setRandomOrder(filter === 'random' && allPhotos.length ? createRandomOrder(allPhotos) : null);
+    setRandomOrder(filter === 'random' && nonFilmPhotos.length ? createRandomOrder(nonFilmPhotos) : null);
     setActiveFilter(filter);
-  }, [activeFilter, allPhotos]);
+  }, [activeFilter, nonFilmPhotos]);
 
   useLayoutEffect(() => {
-    if (activeFilter === 'random' && !randomOrder && allPhotos.length) {
-      setRandomOrder(createRandomOrder(allPhotos));
+    if (activeFilter === 'random' && !randomOrder && nonFilmPhotos.length) {
+      setRandomOrder(createRandomOrder(nonFilmPhotos));
     }
-  }, [activeFilter, randomOrder, allPhotos]);
+  }, [activeFilter, randomOrder, nonFilmPhotos]);
 
   const { browserLocation, requestLocation, locationStatus } = useBrowserLocation();
   const handleFilmIntent = useCallback(() => {
@@ -244,12 +245,12 @@ export function GalleryPage() {
   );
 
   const lightboxSequence = useMemo(() => {
-    const visiblePhotos = activeView === 'gallery-view' ? filteredPhotos : allPhotos;
+    const visiblePhotos = activeView === 'gallery-view' ? filteredPhotos : nonFilmPhotos;
     if (!lightboxPhoto || visiblePhotos.some((photo) => photo.id === lightboxPhoto.id)) {
       return visiblePhotos;
     }
-    return allPhotos;
-  }, [activeView, allPhotos, filteredPhotos, lightboxPhoto]);
+    return isFilmSection ? visiblePhotos : nonFilmPhotos;
+  }, [activeView, filteredPhotos, isFilmSection, lightboxPhoto, nonFilmPhotos]);
 
   const lightboxIndex = useMemo(
     () => lightboxPhoto ? lightboxSequence.findIndex((photo) => photo.id === lightboxPhoto.id) : -1,
@@ -268,7 +269,7 @@ export function GalleryPage() {
   const shouldShowGalleryLoading = isPhotoDataLoading && !hasPhotoData;
   const galleryStatusText = isPhotoDataLoading
     ? hasPhotoData ? '正在更新作品' : '正在加载作品'
-    : `${filteredPhotos.length} / ${allPhotos.length} 张作品`;
+    : `${filteredPhotos.length} / ${activeFilter === 'film' ? allPhotos.length - nonFilmPhotos.length : nonFilmPhotos.length} 张作品`;
   const gallerySyncText = lastPhotoDataLoadedAt ? `更新于 ${formatSyncTime(lastPhotoDataLoadedAt)}` : '';
   const lightboxFilmStock = lightboxPhoto ? getFilmStockFromPhoto(lightboxPhoto) : '';
   const visibleFilmStock = lightboxPreviewFailed ? lightboxFilmStock : visiblePreview?.filmStock ?? '';
@@ -332,7 +333,7 @@ export function GalleryPage() {
     const current = new Map(allPhotos.map(photo => [photo.id, photo]));
     if (lightboxPhoto) {
       const next = current.get(lightboxPhoto.id);
-      if (!next) {
+      if (!next || isFilmPhoto(next) !== isFilmSection) {
         setShowPhotoDetails(false);
         setLightboxOpen(false);
         setLightboxPhoto(null);
@@ -358,7 +359,7 @@ export function GalleryPage() {
       }
     }
     if (locationPanel?.photos.some(photo => current.get(photo.id) !== photo)) {
-      const photos = locationPanel.photos.map(photo => current.get(photo.id)).filter(Boolean);
+      const photos = locationPanel.photos.map(photo => current.get(photo.id)).filter(photo => photo && !isFilmPhoto(photo));
       setLocationPanel(photos.length ? { ...locationPanel, photos } : null);
     }
   }, [allPhotos, lastPhotoDataLoadedAt, lightboxPhoto, locationPanel, lightboxVisualSrc,
@@ -741,8 +742,8 @@ export function GalleryPage() {
             <Suspense fallback={<ExploreViewPending />}>
               <ExploreView
                 isActive={activeView === 'explore-view'}
-                approvedPhotos={allPhotos}
-                allPhotos={allPhotos}
+                approvedPhotos={nonFilmPhotos}
+                allPhotos={nonFilmPhotos}
                 isLoading={isPhotoDataLoading}
                 browserLocation={browserLocation}
                 onShowLocationPanel={setLocationPanel}

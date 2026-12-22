@@ -74,7 +74,7 @@ struct PhotoDraft: Codable, Sendable, Equatable {
         if case let .number(value) = score, value.rounded() != value {
             throw AdminFailure.message("评分请填写 0～10 的整数。")
         }
-        let stock = filmStock.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stock = Photo.canonicalFilmStock(filmStock)
         // Remove obsolete stock tags so clearing/changing a stock never restores an old frame.
         let cleanedTags = tags.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.lowercased().hasPrefix("film_stock:") }.joined(separator: ",")

@@ -1,12 +1,11 @@
-import { FilmFrameEdges, filmFrameOrientation, getFilmFrameStock } from './FilmFrame';
+import { FilmFrameEdges, filmFrameOrientation, getFilmFrameEdgeRatio, getFilmFrameStock } from './FilmFrame';
 
 // Both pages of a swipe use the same aperture geometry and film edge artwork.
-function lightboxPanelClass(film, portrait, stock) {
+function lightboxPanelClass(film, portrait, frame) {
   const base = 'lightbox-panel lightbox-panel--photo-only';
   if (!film) return base;
-  const frame = getFilmFrameStock(stock);
   return base + ' lightbox-panel--film' + (portrait ? ' lightbox-panel--film-portrait' : '')
-    + (frame ? ' lightbox-panel--' + frame : '');
+    + (frame ? ' lightbox-panel--stock-film lightbox-panel--' + frame : '');
 }
 
 function LightboxFilmFrame({ portrait, stock }) {
@@ -17,9 +16,10 @@ function LightboxFilmFrame({ portrait, stock }) {
 }
 
 export function LightboxPanel({ film, portrait, stock, aspect, showFrame, children, neighbor = false, ...props }) {
+  const frame = film ? getFilmFrameStock(stock) : '';
   return (
-    <div className={lightboxPanelClass(film, portrait, stock) + (neighbor ? ' lightbox-neighbor' : '')}
-      style={{ '--lightbox-aspect-ratio': aspect || undefined }} {...props}>
+    <div className={lightboxPanelClass(film, portrait, frame) + (neighbor ? ' lightbox-neighbor' : '')}
+      style={{ '--lightbox-aspect-ratio': aspect || undefined, '--film-strip-edge-ratio': getFilmFrameEdgeRatio(frame) }} {...props}>
       {!neighbor && <div className="lightbox-drag-shade" aria-hidden="true" />}
       {film && showFrame && <LightboxFilmFrame portrait={portrait} stock={stock} />}
       {children}

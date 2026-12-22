@@ -16,8 +16,9 @@ const photos = [...makePhotos('approved', 3, '已审核作品'), ...makePhotos('
 const legacyFilm = photos.find((photo) => photo.id === 'approved-1');
 Object.assign(legacyFilm, { category: '  胶片 ', tags: '旅行, film_stock:Kodak Gold 200' });
 photos.find((photo) => photo.id === 'approved-2').film_stock = 'Fuji C200';
-photos.find((photo) => photo.id === 'pending-2').film_stock = 'Kodak Gold 200';
-photos.find((photo) => photo.id === 'rejected-2').tags = '旅行, film_stock:FUJIFILM SIMPLE ACE 400';
+// Production rows still carry Chinese aliases from before the rename.
+photos.find((photo) => photo.id === 'pending-2').film_stock = '柯达全能 400';
+photos.find((photo) => photo.id === 'rejected-2').tags = '旅行, film_stock:富士一次性相机';
 const writes = [];
 let heldSave = null;
 let holdSave = false;
@@ -209,8 +210,11 @@ try {
   await chooseFilmCategory();
   const filmInput = page.getByRole('combobox', { name: '胶卷', exact: true });
   await filmInput.focus();
-  for (const name of ['Fuji C200', 'Kodak Gold 200', 'FUJIFILM SIMPLE ACE 400']) {
+  for (const name of ['Fuji C200', 'Kodak Gold 200', 'FUJIFILM SIMPLE ACE 400', 'FOMAPAN 400', 'Kodak UltraMax 400']) {
     assert.equal(await page.getByRole('option', { name, exact: true }).count(), 1);
+  }
+  for (const legacyName of ['柯达全能 400', '富士一次性相机']) {
+    assert.equal(await page.getByRole('option', { name: legacyName, exact: true }).count(), 0);
   }
   await page.getByRole('option', { name: 'Kodak Gold 200', exact: true }).click();
   assert.equal(await filmInput.inputValue(), 'Kodak Gold 200');

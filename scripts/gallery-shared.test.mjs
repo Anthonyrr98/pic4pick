@@ -61,24 +61,41 @@ test('EXIF fields remain empty unless the source provides them', () => {
   }
 });
 
-test('film filtering and frames respect saved stocks and legacy tags', () => {
-  const digital = mapPhoto({ id: 'digital', category: 'latest' });
+test('film is exclusive to its tab and frames respect saved stocks and legacy tags', () => {
+  const digital = mapPhoto({ id: 'digital', category: 'latest', latitude: 39.9, longitude: 116.4 });
+  const location = { lat: 39.9, lon: 116.4 };
   for (const [category, film_stock, tags, expectedStock, frame] of [
     ['胶片', 'Fuji C200', 'film_stock:Kodak Gold 200', 'Fuji C200', 'fuji-c200'],
     ['film', null, '旅行, film_stock:Kodak Gold 200', 'Kodak Gold 200', 'kodak-gold-200'],
-    ['胶片', '富士一次性相机', '', '富士一次性相机', 'fuji-simple-ace'],
+    ['胶片', '富士一次性相机', '', 'FUJIFILM SIMPLE ACE 400', 'fuji-simple-ace'],
     ['FILM', ' ', 'film_stock:FUJIFILM SIMPLE ACE 400', 'FUJIFILM SIMPLE ACE 400', 'fuji-simple-ace'],
     [null, null, ['旅行', 'film_stock:Fuji C200'], 'Fuji C200', 'fuji-c200'],
     ['latest', '', 'film_stock:Kodak Gold 200', 'Kodak Gold 200', 'kodak-gold-200'],
+    ['film', 'FOMAPAN 400', '', 'FOMAPAN 400', 'fomapan-400'],
+    ['latest', '', 'film_stock:Foma Pan 400 Action', 'FOMAPAN 400', 'fomapan-400'],
+    ['film', 'Kodak UltraMax 400', '', 'Kodak UltraMax 400', 'kodak-ultramax-400'],
+    ['film', '科达全能400', '', 'Kodak UltraMax 400', 'kodak-ultramax-400'],
+    ['latest', '', 'film_stock:柯达全能 400', 'Kodak UltraMax 400', 'kodak-ultramax-400'],
   ]) {
-    const film = mapPhoto({ id: 'film', category, film_stock, tags });
+    const film = mapPhoto({ id: 'film', category, film_stock, tags, latitude: 30.25, longitude: 120.15 });
     assert.equal(film.category, 'film');
     assert.equal(film.filmStock, expectedStock);
-    assert.deepEqual(filterAndSortPhotos([digital, film], 'film', null, calculateDistance), [film]);
+    const photos = [film, digital];
+    assert.deepEqual(filterAndSortPhotos(photos, 'film', null, calculateDistance), [film]);
+    for (const filter of ['latest', 'random', 'nearby', 'far']) {
+      for (const browserLocation of [null, location]) {
+        const visible = filterAndSortPhotos(photos, filter, browserLocation, calculateDistance, createRandomOrder(photos));
+        assert.deepEqual(visible.map(photo => photo.id), ['digital'], filter);
+        assert.deepEqual(filterAndSortPhotos([film], filter, browserLocation, calculateDistance), [], filter);
+      }
+    }
     const stock = getFilmStockFromPhoto(film);
     assert.equal(stock, expectedStock);
     assert.equal(getFilmFrameStock(stock), frame);
   }
+  const noStock = mapPhoto({ id: 'no-stock', category: '胶片' });
+  assert.deepEqual(filterAndSortPhotos([noStock], 'film', null, calculateDistance), [noStock]);
+  assert.deepEqual(filterAndSortPhotos([noStock], 'latest', null, calculateDistance), []);
 });
 
 test('SQL dates keep their calendar day west of UTC while timestamps use local time', () => {

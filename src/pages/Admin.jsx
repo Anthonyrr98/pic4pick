@@ -32,7 +32,7 @@ import { collectFilmStockOptions } from '../utils/filmStockOptions';
 import { loadMapLibre } from '../utils/maplibreLoader';
 import { getDefaultMaplibreStyle, getMapStylePresetFromEnv } from '../utils/gaodeMapStyle';
 import { addLocationMarker } from '../utils/locationMarker';
-import { PHOTO_CATEGORIES, getPhotoClassification } from '../utils/photoCategories';
+import { PHOTO_CATEGORIES, FILM_STOCK_PRESETS, getPhotoClassification, normalizeFilmStockName } from '../utils/photoCategories';
 import { ADMIN_PAGE_SIZE, matchesAdminSearch, currentPageSelection } from '../../packages/shared/adminWorkflow';
 
 const tabs = PHOTO_CATEGORIES;
@@ -324,6 +324,7 @@ export function AdminPage() {
   ));
   const filmStockOptions = useMemo(() => collectFilmStockOptions([
     ...adminUploads, ...approvedPhotos, ...rejectedPhotos, ...rememberedFilmStocks,
+    ...FILM_STOCK_PRESETS,
   ]), [adminUploads, approvedPhotos, rejectedPhotos, rememberedFilmStocks]);
   const rememberFilmStock = useCallback((value) => {
     if (!value.trim()) return;
@@ -1458,13 +1459,14 @@ export function AdminPage() {
         }
       }
 
+    const filmStock = uploadForm.category === 'film' ? normalizeFilmStockName(uploadForm.filmStock) : '';
     const newUpload = {
       id: uploadAttempt.id,
         title: uploadForm.title.trim(),
         location: uploadForm.location.trim(),
         country: uploadForm.country.trim(),
       category: uploadForm.category,
-        tags: mergeTagsWithFilmStock(uploadForm.tags, uploadForm.category, uploadForm.filmStock),
+        tags: mergeTagsWithFilmStock(uploadForm.tags, uploadForm.category, filmStock),
         preview: thumbnailURL || imageURL, // 后台列表统一用缩略图
       image: imageURL,
       thumbnail: thumbnailURL || null,
@@ -1479,7 +1481,7 @@ export function AdminPage() {
       iso: uploadForm.iso || '',
       camera: uploadForm.camera || '',
       lens: uploadForm.lens || '',
-      filmStock: uploadForm.category === 'film' ? uploadForm.filmStock.trim() : '',
+      filmStock,
       createdAt: new Date().toISOString(),
       status: 'pending',
     };
@@ -1907,7 +1909,7 @@ export function AdminPage() {
 
     const session = editSessionRef.current;
     const isCurrentEdit = () => editSessionRef.current === session;
-    const filmStock = editForm.category === 'film' ? editForm.filmStock.trim() : '';
+    const filmStock = editForm.category === 'film' ? normalizeFilmStockName(editForm.filmStock) : '';
     const tags = mergeTagsWithFilmStock(editForm.tags, editForm.category, filmStock);
     if (filmStock) rememberFilmStock(filmStock);
     editSaveInProgressRef.current = true;

@@ -276,12 +276,17 @@ Film cards and lightboxes select their frame from the photo's film stock:
 | --- | --- |
 | `Fuji C200` | [`public/film-frames/fuji-c200.png`](./public/film-frames/fuji-c200.png) |
 | `Kodak Gold 200` | [`public/film-frames/kodak-gold-200.png`](./public/film-frames/kodak-gold-200.png) |
-| `富士一次性相机` / `FUJIFILM SIMPLE ACE 400` | [`public/film-frames/fuji-simple-ace.png`](./public/film-frames/fuji-simple-ace.png) |
+| `FUJIFILM SIMPLE ACE 400` (formerly `富士一次性相机`) | [`public/film-frames/fuji-simple-ace.png`](./public/film-frames/fuji-simple-ace.png) |
+| `FOMAPAN 400` | [`public/film-frames/fomapan-400.png`](./public/film-frames/fomapan-400.png) |
+| `Kodak UltraMax 400` (formerly `柯达全能 400`) | [`public/film-frames/kodak-ultramax-400.png`](./public/film-frames/kodak-ultramax-400.png) |
 
 When uploading or editing a film photo, select the film category and retain its
 film stock (`filmStock` in the frontend, `film_stock` in storage). Existing
 `film_stock:` tags remain supported. New photos automatically use the same
 mapping; frames are not assigned by photo ID. Other stocks use the default frame.
+Upload and edit choices use the official English stock names; legacy Chinese
+names in existing rows, tags, and saved admin history are resolved to the same
+English names when displayed or saved, so frames keep matching.
 
 Only the artwork's film edges surround the complete photograph; its opaque
 centre never covers the image. Landscape and portrait photos retain their

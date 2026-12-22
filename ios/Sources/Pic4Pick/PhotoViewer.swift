@@ -12,6 +12,7 @@ struct PhotoViewer: View {
     @Environment(\.galleryAppearance) private var theme
     @ScaledMetric(relativeTo: .subheadline) private var sectionTextSize: CGFloat = 15
     private let originalIDs: [String]
+    private let originalFilmIDs: Set<String>
     @State private var pages: PhotoPageOrder
     let transition: PhotoPreviewSession?
     @State private var selectedID: String
@@ -34,12 +35,18 @@ struct PhotoViewer: View {
     init(photos: [Photo], initialID: String, transition: PhotoPreviewSession? = nil) {
         let ids = photos.map(\.id)
         originalIDs = ids
+        originalFilmIDs = Set(photos.lazy.filter(\.isFilm).map(\.id))
         _pages = State(initialValue: PhotoPageOrder(ids: ids))
         self.transition = transition
         _motion = State(initialValue: PhotoViewerMotion(native: transition != nil))
         _selectedID = State(initialValue: initialID)
     }
-    private var photo: Photo? { store.photo(withID: selectedID) }
+    private var photo: Photo? { scopedPhoto(withID: selectedID) }
+
+    private func scopedPhoto(withID id: String) -> Photo? {
+        guard let photo = store.photo(withID: id), photo.isFilm == originalFilmIDs.contains(id) else { return nil }
+        return photo
+    }
     private var previewScene: UIWindowScene? { transition?.controller?.viewIfLoaded?.window?.windowScene }
     private var isSceneActive: Bool {
         if let previewScene { return previewScene.activationState == .foregroundActive }
@@ -143,7 +150,7 @@ struct PhotoViewer: View {
             prewarmedMapPhotoID = id // Only the local HTML; tiles wait until the panel opens.
         }
         .onChange(of: store.photoListRevision, initial: true) { _, _ in
-            let available = originalIDs.filter { store.containsPhoto(withID: $0) }
+            let available = originalIDs.filter { scopedPhoto(withID: $0) != nil }
             if pages.ids != available { pages = PhotoPageOrder(ids: available) }
         }
         .onChange(of: photo?.renderKey) { old, new in
@@ -195,7 +202,7 @@ struct PhotoViewer: View {
             }.id(content.photoID)
         } else if photo != nil, let transition {
             PhotoViewerPaging(pages: pages, selectedID: $selectedID, session: transition) { id in
-                if let item = store.photo(withID: id) { pagingPhoto(item, layout: layout) }
+                if let item = scopedPhoto(withID: id) { pagingPhoto(item, layout: layout) }
             }
         } else if photo != nil {
             let center = pages.index(of: selectedID) ?? 0
@@ -203,7 +210,7 @@ struct PhotoViewer: View {
                 ForEach(pages.ids, id: \.self) { id in
                     Group {
                         if let index = pages.index(of: id), abs(index - center) <= 2,
-                           let item = store.photo(withID: id) {
+                           let item = scopedPhoto(withID: id) {
                             pagingPhoto(item, layout: layout)
                         }
                         else { Color.clear }
@@ -211,7 +218,7 @@ struct PhotoViewer: View {
                 }
             }.tabViewStyle(.page(indexDisplayMode: .never))
         } else {
-            ContentUnavailableView("作品已更新", systemImage: "photo", description: Text("此作品已不再公开，请返回图库刷新。"))
+            ContentUnavailableView("作品已更新", systemImage: "photo", description: Text("请返回作品列表。"))
         }
     }
 
@@ -334,7 +341,7 @@ struct PhotoViewer: View {
     }
 
     private func movePhoto(_ offset: Int) {
-        if let next = pages.neighbor(of: selectedID, offset: offset), store.containsPhoto(withID: next) {
+        if let next = pages.neighbor(of: selectedID, offset: offset), scopedPhoto(withID: next) != nil {
             selectedID = next
         }
     }
@@ -441,7 +448,7 @@ struct PhotoViewer: View {
             defer { try? FileManager.default.removeItem(at: imageFile) }
             let originalFilename = url.deletingPathExtension().lastPathComponent + "." + fileExtension
             try Task.checkCancellation()
-            guard store.photo(withID: photo.id)?.imageURL == photo.imageURL else {
+            guard scopedPhoto(withID: photo.id)?.imageURL == photo.imageURL else {
                 throw ClientError.message("作品已更新，请重新打开后保存。")
             }
             // Photos cannot cancel a transaction once submitted.

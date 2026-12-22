@@ -15,7 +15,7 @@ concurrency:
 jobs:
   deploy:
     # Enable only after the dedicated bucket and deployment credentials are ready.
-    if: vars.OSS_FRONTEND_ENABLED == 'true'
+    if: github.ref == 'refs/heads/main' && vars.OSS_FRONTEND_ENABLED == 'true'
     runs-on: ubuntu-latest
     environment:
       name: aliyun-oss
@@ -53,4 +53,10 @@ jobs:
           OSS_FRONTEND_REGION: oss-cn-beijing
           OSS_DEPLOY_ACCESS_KEY_ID: ${{ secrets.OSS_DEPLOY_ACCESS_KEY_ID }}
           OSS_DEPLOY_ACCESS_KEY_SECRET: ${{ secrets.OSS_DEPLOY_ACCESS_KEY_SECRET }}
-        run: npm run deploy:oss
+        run: |
+          latest_main=$(git ls-remote origin refs/heads/main | cut -f1)
+          if [[ "$GITHUB_SHA" != "$latest_main" ]]; then
+            echo '::error::This run no longer targets the latest commit on main.'
+            exit 1
+          fi
+          npm run deploy:oss

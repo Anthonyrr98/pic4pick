@@ -19,10 +19,10 @@
 
 ```powershell
 npm ci
-npm run build
-npm run deploy:oss -- --dry-run
-npm run deploy:oss
+npm run publish:oss
 ```
+
+`npm run publish:oss` 会构建前端、检查发布文件、上传至 OSS 并核对源站首页。用 `npm run publish:oss -- --dry-run` 可构建并验证发布文件。
 
 构建使用现有 `.env` 中的公开前端配置。地图的后台配置不会自动进入构建，发布前应将已保存的高德 Web Key 和安全密钥同步到本地 `.env.local` 的 `VITE_AMAP_WEB_KEY`、`VITE_AMAP_SECURITY_JS_CODE`，并保留当前主题：
 
@@ -34,7 +34,9 @@ VITE_AMAP_MAP_STYLE=amap://styles/whitesmoke
 
 这三个主题参数对应「远山黛」。缺少主题或高德参数时，访客页面会回退为标准街道图；仅打开过管理后台的浏览器可能仍使用本地保存的主题。因此发布后必须使用未登录的页面检查发现地图的颜色、主题和高德加载状态。
 
-上传脚本明确拒绝照片 Bucket，先上传资源，再上传 HTML，最后发布并校验首页。不会删除旧文件，已有浏览器标签页仍能请求上一版资源。带哈希的资源设置一年不可变缓存，其他文件设置 `no-cache`；字体也随构建发布，避免依赖 Google Fonts。
+上传脚本明确拒绝照片 Bucket，先上传资源，再上传 HTML，最后发布并校验首页。旧网站资源会保留，已有浏览器标签页仍能请求上一版资源。带哈希的资源设置一年不可变缓存，其他文件设置 `no-cache`；字体也随构建发布，避免依赖 Google Fonts。
+
+本机和 GitHub Actions 共用前端 Bucket 的 `_deploy/frontend-lock.ndjson`，同一时刻只有一路能上传。OSS 根据对象长度校验追加位置，同一位置只会接受一次加锁。发布结束后脚本追加释放记录。如果进程被强制终止导致锁未释放，先确认本机和 Actions 都已停止发布，再由管理员在 OSS 控制台删除该锁对象。前端 Bucket 需保持未开启版本控制。
 
 空间场景使用 SharpDepth＋UniDepth 的后台预计算结果。访客不再下载模型或 WASM；构建和发布不需要下载空间模型。数据库迁移、GPU worker 与前端接入见 [空间场景](spatial-scenes.md)。
 
@@ -48,9 +50,9 @@ VITE_AMAP_MAP_STYLE=amap://styles/whitesmoke
 
 - Variables：`OSS_FRONTEND_BUCKET=pic4pick-web-rlzhao`。
 - Secrets：`OSS_DEPLOY_ACCESS_KEY_ID`、`OSS_DEPLOY_ACCESS_KEY_SECRET`，以及现有 Pages 工作流使用的 `VITE_*` 配置。自动构建也需要上述地图主题参数和高德 Web Key、安全密钥。
-- 创建只允许目标 Bucket 的 RAM 部署身份。脚本需要 `oss:GetBucketInfo`、`oss:GetBucketWebsite`（目标 Bucket）和 `oss:PutObject`、`oss:GetObject`（目标 Bucket 内对象）；不需要照片 Bucket、CDN 或 DNS 的权限。
+- 创建只允许目标 Bucket 的 RAM 部署身份。脚本需要 `oss:GetBucketInfo`、`oss:GetBucketWebsite`（目标 Bucket）和 `oss:PutObject`、`oss:GetObject`（目标 Bucket 内对象）。发布锁使用同一组对象权限。
 
-工作流在 `main` 更新或手动触发时发布；当前不会自动刷新 CDN。原 GitHub Pages 工作流保留作为备用站点。
+工作流在 `main` 更新或从 `main` 手动触发时发布，上传前检查当前提交仍是 `main` 最新版本。GitHub Actions 用于日常上线，本机命令可用于应急发布。CDN 刷新仍单独执行。原 GitHub Pages 工作流保留作为备用站点。
 
 ## 检查与回退
 

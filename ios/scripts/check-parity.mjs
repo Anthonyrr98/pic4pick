@@ -24,10 +24,12 @@ const fixtures = [
 for (const rows of [fixtures, live].filter(rows => rows.length)) {
   const result = JSON.parse(context.Pic4PickShared.catalog(rows));
   const photos = rows.map(baseline.Canonical.mapSupabaseRowToGalleryPhoto);
-  const expected = JSON.parse(JSON.stringify(baseline.Canonical.buildCurationGroups(baseline.Canonical.buildCityPhotoMap(photos))));
+  const discoveryPhotos = photos.filter(photo => photo.category !== 'film');
+  const expected = JSON.parse(JSON.stringify(baseline.Canonical.buildCurationGroups(baseline.Canonical.buildCityPhotoMap(discoveryPhotos))));
   assert.deepEqual(result.provinces.map(group => [group.id, group.totalCount, group.cities.map(city => [city.id, city.photoIDs])]),
     expected.map(group => [group.id, group.totalCount, group.items.map(city => [city.id, city.photos.map(photo => photo.id)])]));
-  assert.equal(result.locations.length, baseline.Canonical.buildPhotosByLocation(photos).length);
+  const expectedLocations = JSON.parse(JSON.stringify(baseline.Canonical.buildPhotosByLocation(discoveryPhotos)));
+  assert.deepEqual(result.locations.map(group => group.photoIDs), expectedLocations.map(group => group.photos.map(photo => photo.id)));
   assert.equal(Object.keys(result.summaries).length, rows.length);
   console.log(JSON.stringify({ checkedPhotos: rows.length, provinces: result.provinces.length, cities: result.provinces.reduce((sum, p) => sum + p.cities.length, 0), sharedRulesMatchWebsite: true }));
   if (rows === live) await writeFile(new URL('../../.artifacts/ios-parity-catalog.json', import.meta.url), JSON.stringify(result));

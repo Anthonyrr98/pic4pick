@@ -247,9 +247,13 @@ npx supabase db advisors --linked --type performance
 | --- | --- |
 | `Fuji C200` | [`public/film-frames/fuji-c200.png`](./public/film-frames/fuji-c200.png) |
 | `Kodak Gold 200` | [`public/film-frames/kodak-gold-200.png`](./public/film-frames/kodak-gold-200.png) |
-| `富士一次性相机` / `FUJIFILM SIMPLE ACE 400` | [`public/film-frames/fuji-simple-ace.png`](./public/film-frames/fuji-simple-ace.png) |
+| `FUJIFILM SIMPLE ACE 400`（旧名 `富士一次性相机`） | [`public/film-frames/fuji-simple-ace.png`](./public/film-frames/fuji-simple-ace.png) |
+| `FOMAPAN 400` | [`public/film-frames/fomapan-400.png`](./public/film-frames/fomapan-400.png) |
+| `Kodak UltraMax 400`（旧名 `柯达全能 400`） | [`public/film-frames/kodak-ultramax-400.png`](./public/film-frames/kodak-ultramax-400.png) |
 
 上传或编辑胶片照片时，选择胶片分类并保留正确的胶卷类型：前端字段为 `filmStock`，存储字段为 `film_stock`，同时兼容已有的 `film_stock:` 标签。新照片会自动使用对应边框，无需按照片 ID 单独设置；其他胶卷暂用默认边框。
+
+上传和编辑时的胶卷候选项统一使用官方英文名。已有记录、旧标签和管理员历史里的中文胶卷名会在读取、显示和保存时自动转换为同一个英文名并去重，旧边框匹配保持有效。
 
 边框只使用素材的胶片边缘，中间的不透明区域不会覆盖照片。横竖照片均保留完整画面与原始宽高比，竖图将边框旋转，使齿孔位于左右两侧。胶片灯箱将分类与胶卷信息放在相机、镜头卡片下方，并隐藏喜欢次数卡片。
 
@@ -290,6 +294,7 @@ npx supabase db advisors --linked --type performance
 | `npm run spatial:worker` | 启动已配置的 GPU 景深 worker |
 | `npm run deploy:oss -- --dry-run` | 校验前端 OSS 发布配置与文件 |
 | `npm run deploy:oss` | 将构建产物发布至独立的前端 OSS Bucket |
+| `npm run publish:oss` | 一次完成前端构建、OSS 发布和源站首页校验 |
 | `npm run server` | 从根目录启动后端开发服务 |
 
 ### 后端

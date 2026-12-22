@@ -134,7 +134,7 @@ async function checkLightbox(browser, reducedMotion) {
 
   await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
   const filmTab = page.getByRole('tab', { name: '胶片', exact: true });
-  await page.locator('.photo-card img.loaded').first().waitFor();
+  await page.locator('.empty-state').waitFor();
   assert.equal(artwork.size, 0, 'Ordinary galleries do not fetch film artwork');
   await filmTab.focus();
   await page.waitForFunction(() => window.previews.some(item => item.currentSrc.includes('/film-frames/fuji-c200.')));

@@ -6,7 +6,7 @@ import { chromium } from 'playwright';
 const base = (process.env.UI_BASE_URL || 'http://127.0.0.1:5173').replace(/\/$/, '');
 const baseline = process.argv.find(value => value.startsWith('--baseline='))?.slice(11) || 'HEAD';
 const before = execFileSync('git', ['show', `${baseline}:src/App.css`], { encoding: 'utf8' });
-const after = readFileSync('src/App.css', 'utf8');
+const after = readFileSync('src/App.css', 'utf8').replace(/\r\n/g, '\n');
 const image = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><rect width="600" height="400" fill="#83968c"/></svg>');
 const photos = [{ id: 'css-one', title: 'CSS contract', location: '上海', country: '中国', status: 'approved', hidden: false,
   category: 'film', created_at: '2026-10-22', image_url: image, thumbnail_url: image }];
@@ -33,7 +33,10 @@ try {
   for (const view of ['gallery', 'lightbox', 'admin']) {
     await page.goto(base + (view === 'admin' ? '/#/admin' : '/'), { waitUntil: 'networkidle' });
     if (view === 'admin') await page.locator('.admin-tabs').waitFor({ state: 'visible' });
-    else await page.locator('.photo-card').first().waitFor({ state: 'visible' });
+    else {
+      await page.getByRole('tab', { name: '胶片', exact: true }).click();
+      await page.locator('.photo-card').first().waitFor({ state: 'visible' });
+    }
     await page.evaluate(() => document.fonts.ready);
     await page.addStyleTag({ content: '*,*::before,*::after { animation:none!important; transition:none!important; }' });
     if (view === 'lightbox') {
