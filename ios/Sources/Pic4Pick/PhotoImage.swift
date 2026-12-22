@@ -486,7 +486,7 @@ struct ZoomImage: UIViewRepresentable {
         coordinator.transition?.unregister(id: coordinator.photoID, imageView: coordinator.imageView)
     }
     @MainActor final class Coordinator: NSObject, UIScrollViewDelegate {
-        let imageView = PhotoZoomBitmapView()
+        let imageView = PhotoZoomBitmapView(frame: .zero)
         var panelDriver: PhotoPanelPanDriver?
         weak var transition: PhotoPreviewSession?
         var photoID = ""
@@ -506,6 +506,14 @@ struct ZoomImage: UIViewRepresentable {
 @MainActor
 final class PhotoZoomBitmapView: UIView {
     private(set) var image: UIImage?
+    private let watermark = PhotoViewerWatermark(frame: .zero)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addSubview(watermark)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
     func setImage(_ image: UIImage) {
         guard self.image !== image, let bitmap = image.cgImage else { return }
@@ -517,6 +525,44 @@ final class PhotoZoomBitmapView: UIView {
         layer.contents = bitmap
         CATransaction.commit()
         self.image = image
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let image else { return }
+        watermark.place(in: PhotoTransitionState.imageRect(size: image.size, in: bounds, fill: false))
+    }
+}
+
+@MainActor
+final class PhotoViewerWatermark: UIImageView {
+    private static let wordmark = Bundle.module.url(forResource: "brand-wordmark", withExtension: "png")
+        .flatMap { UIImage(contentsOfFile: $0.path)?.withRenderingMode(.alwaysTemplate) }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        image = Self.wordmark
+        contentMode = .scaleAspectFit
+        tintColor = UIColor.white.withAlphaComponent(0.78)
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.55
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+        layer.shadowRadius = 2
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    func place(in photoRect: CGRect) {
+        let x = min(24, max(14, photoRect.width * 0.04))
+        let y = min(24, max(14, photoRect.height * 0.03))
+        let ratio = (image?.size.width ?? 1496) / (image?.size.height ?? 520)
+        let width = max(0, min(180, max(88, photoRect.width * 0.28),
+            photoRect.width - 2 * x, (photoRect.height - 2 * y) * ratio))
+        let height = width / ratio
+        frame = CGRect(x: photoRect.minX + x, y: photoRect.maxY - y - height, width: width, height: height)
     }
 }
 
