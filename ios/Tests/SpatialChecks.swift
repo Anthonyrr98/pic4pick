@@ -39,6 +39,8 @@ struct SpatialChecks {
         }
         let defaultPortrait = SpatialMath.frameInsets(width: 630, height: 1276, film: true, stock: "")
         close(defaultPortrait.left, 134); close(defaultPortrait.right, 132); close(defaultPortrait.top, 65)
+        let square = SpatialMath.frameInsets(width: 1290, height: 1290, film: true, stock: "")
+        close(square.left, 44); close(square.right, 42); close(square.top, 123); close(square.bottom, 125)
         let unframed = SpatialMath.frameInsets(width: 1600, height: 900, film: false, stock: "")
         close(unframed.top + unframed.bottom + unframed.left + unframed.right, 0)
         let id = "11111111-1111-4111-8111-111111111111", generation = "22222222-2222-4222-8222-222222222222"

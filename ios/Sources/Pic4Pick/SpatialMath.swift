@@ -75,7 +75,7 @@ enum SpatialMath {
             let factor = max(width, height) / 1536
             return height > width ? (0, bottom * factor, 0, top * factor) : (top * factor, 0, bottom * factor, 0)
         }
-        if height >= width {
+        if height > width {
             let factor = width / 630
             return (65 * factor, 134 * factor, 63 * factor, 132 * factor)
         }

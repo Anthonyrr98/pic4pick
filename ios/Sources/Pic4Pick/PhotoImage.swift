@@ -403,7 +403,8 @@ private struct DevelopingFilmImage: View {
     let photo: Photo
     let session: UUID?
     let onFinish: () -> Void
-    @State private var opacity = 1.0
+    @State private var negativeOpacity = 1.0
+    @State private var emulsionOpacity = 0.9
 
     var body: some View {
         Image(uiImage: framed).resizable().scaledToFit()
@@ -412,14 +413,14 @@ private struct DevelopingFilmImage: View {
                     let scale = geometry.size.width / framed.size.width
                     let insets = SpatialMath.frameInsets(width: negative.size.width, height: negative.size.height,
                         film: photo.isFilm, stock: photo.frameStock)
-                    Image(uiImage: negative).resizable()
-                        .overlay {
-                            RadialGradient(colors: [.clear, Color.hex(0x271407).opacity(0.6)],
-                                center: .topLeading, startRadius: 15, endRadius: max(60, geometry.size.width))
-                        }
-                        .frame(width: negative.size.width * scale, height: negative.size.height * scale)
-                        .opacity(opacity)
-                        .offset(x: insets.left * scale, y: insets.top * scale)
+                    ZStack {
+                        Image(uiImage: negative).resizable().opacity(negativeOpacity)
+                        RadialGradient(colors: [.clear, Color.hex(0x271407).opacity(0.72), Color.hex(0x170C06)],
+                            center: UnitPoint(x: 0.34, y: 0.38), startRadius: 10, endRadius: max(60, geometry.size.width * 0.72))
+                            .opacity(emulsionOpacity)
+                    }
+                    .frame(width: negative.size.width * scale, height: negative.size.height * scale)
+                    .offset(x: insets.left * scale, y: insets.top * scale)
                 }.allowsHitTesting(false)
             }
             .task(id: session) {
@@ -430,8 +431,9 @@ private struct DevelopingFilmImage: View {
                 let shouldDevelop = await ImageCache.shared.shouldDevelop(photoID: photo.id, session: session)
                 guard !Task.isCancelled else { return }
                 if shouldDevelop {
+                    withAnimation(.easeInOut(duration: 2.75).delay(0.15)) { negativeOpacity = 0 }
                     withAnimation(.easeInOut(duration: 3.2), completionCriteria: .removed) {
-                        opacity = 0
+                        emulsionOpacity = 0
                     } completion: { onFinish() }
                 } else { onFinish() }
             }
