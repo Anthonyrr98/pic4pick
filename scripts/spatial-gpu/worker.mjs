@@ -127,12 +127,12 @@ try {
         if (png.length > 1048576) throw new Error('Depth result exceeds 1 MiB');
         await uploadSpatialDepth(spatialOss, job.photo_id, job.generation, png);
         const completed = await rpc('complete_spatial_job_oss', { p_photo_id: job.photo_id, p_generation: job.generation,
-          p_lease_token: job.lease_token, p_width: prediction.width, p_height: prediction.height });
+          p_lease_token: job.lease_token, p_width: prediction.width, p_height: prediction.height, p_model: prediction.model });
         if (!completed) {
           // An expired lease may have been taken by another worker for the same
           // generation. Retain the object until the orphan sweeper can decide.
           log('Stale generation or lease; result was not published', { photoId: job.photo_id });
-        } else log('Spatial photo ready', { photoId: job.photo_id, seconds: (Date.now() - start) / 1000,
+        } else log('Spatial photo ready', { photoId: job.photo_id, model: prediction.model, seconds: (Date.now() - start) / 1000,
           inferenceSeconds: prediction.seconds, bytes: png.length, peakAllocatedGiB: prediction.peak_allocated_bytes / 2 ** 30 });
       } catch (error) {
         stopModel();

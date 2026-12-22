@@ -1,6 +1,6 @@
 # 空间场景：SharpDepth＋UniDepth 后台预计算
 
-图库灯箱中的「空间场景」读取已生成的深度图，用原照片做景深重投影。桌面移动鼠标、手机倾斜或拖动即可探索。采用用户选定的 SharpDepth v1.0＋UniDepthV1 ViT-L14；不经过 BiRefNet 抠图、前景颜色估计或分层背景补全。它仍是单张照片的 2.5D 效果，不能还原被遮挡的背景。
+图库灯箱中的「空间场景」读取已生成的深度图，用原照片做景深重投影。桌面移动鼠标、手机倾斜或拖动即可探索。GPU worker 采用 SharpDepth v1.0＋UniDepth V2 ViT-L/14。数据库在发布深度图时记录实际生成的模型版本，已有的 V1 深度图可继续使用。这是单张照片的 2.5D 效果。
 
 ## 上传和查看
 
@@ -29,7 +29,8 @@ worker 启动时和此后每小时扫描 OSS 深度目录与兼容存储，仅�
 ```text
 .artifacts/spatial-compare/.gpu-venv/Scripts/python.exe
 .artifacts/spatial-compare/models/sharpdepth/
-.artifacts/spatial-compare/models/unidepth/
+.artifacts/spatial-compare/models/unidepth-v2/config.json
+.artifacts/spatial-compare/models/unidepth-v2/model.safetensors
 .artifacts/spatial-compare/vendor/sharpdepth/
 .artifacts/spatial-compare/vendor/unidepth/
 ```
@@ -79,7 +80,7 @@ node scripts/spatial-gpu/worker.mjs --once
 
 ## 模型来源
 
-沿用 [SharpDepth 官方 v1.0](https://github.com/Qualcomm-AI-research/SharpDepth/releases/tag/v1.0)、[UniDepth 官方代码](https://github.com/lpiccinelli-eth/UniDepth) 与此前固定下载的 UniDepthV1 权重。SharpDepth 保留官方许可和 NOTICE；UniDepth 上游采用 CC BY-NC 4.0。Windows 环境使用已验证的官方 Nyström 注意力算法与 PyTorch 兼容层，未安装不匹配此 GPU 的旧 xFormers 二进制。
+模型来自 [SharpDepth 官方 v1.0](https://github.com/Qualcomm-AI-research/SharpDepth/releases/tag/v1.0)、[UniDepth 官方代码](https://github.com/lpiccinelli-eth/UniDepth) 和 [UniDepth V2 ViT-L/14 权重（52b349b）](https://huggingface.co/lpiccinelli/unidepth-v2-vitl14/tree/52b349b514bd8b47642f67ac78cb7b5dc5c51dd9)。SharpDepth 保留官方许可和 NOTICE，UniDepth 上游采用 CC BY-NC 4.0。部署 V2 worker 前先应用 `20261221202800_record_spatial_model_on_completion.sql`，让数据库在同一事务内发布深度图并保存生成模型。
 
 ## 私有 OSS 迁移
 

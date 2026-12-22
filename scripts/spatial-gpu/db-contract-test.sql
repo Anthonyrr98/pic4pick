@@ -27,8 +27,10 @@ begin
   update public.spatial_jobs set available_at='1970-01-01' where photo_id=test_id;
   job := public.claim_spatial_job();
   if public.complete_spatial_job_oss(test_id,(job->>'generation')::uuid,gen_random_uuid(),784,523) then raise exception 'Wrong OSS lease accepted'; end if;
-  if not public.complete_spatial_job_oss(test_id,(job->>'generation')::uuid,(job->>'lease_token')::uuid,784,523) then raise exception 'OSS completion failed'; end if;
+  if public.complete_spatial_job_oss(test_id,(job->>'generation')::uuid,gen_random_uuid(),784,523,'sharpdepth-v1-unidepth-v2-vitl-fp32-768') then raise exception 'Wrong OSS lease accepted with a model'; end if;
+  if not public.complete_spatial_job_oss(test_id,(job->>'generation')::uuid,(job->>'lease_token')::uuid,784,523,'sharpdepth-v1-unidepth-v2-vitl-fp32-768') then raise exception 'OSS completion failed'; end if;
   if (select storage_backend from public.photo_spatial where photo_id=test_id)<>'oss' then raise exception 'OSS completion did not set storage backend'; end if;
+  if (select model from public.photo_spatial where photo_id=test_id)<>'sharpdepth-v1-unidepth-v2-vitl-fp32-768' then raise exception 'OSS completion did not record the model'; end if;
   if exists(select 1 from public.spatial_jobs where photo_id=test_id) then raise exception 'Completed job remained queued'; end if;
 end $$;
 set local role anon;
@@ -38,6 +40,7 @@ begin
   begin perform 1 from public.spatial_jobs; raise exception 'Visitor can read queue'; exception when insufficient_privilege then null; end;
   begin perform public.claim_spatial_job(); raise exception 'Visitor can claim jobs'; exception when insufficient_privilege then null; end;
   begin perform public.complete_spatial_job_oss(current_setting('spatial.test_photo_id')::uuid,gen_random_uuid(),gen_random_uuid(),784,523); raise exception 'Visitor can publish OSS results'; exception when insufficient_privilege then null; end;
+  begin perform public.complete_spatial_job_oss(current_setting('spatial.test_photo_id')::uuid,gen_random_uuid(),gen_random_uuid(),784,523,'sharpdepth-v1-unidepth-v2-vitl-fp32-768'); raise exception 'Visitor can publish OSS results with a model'; exception when insufficient_privilege then null; end;
   begin update public.photo_spatial set status='pending' where photo_id=current_setting('spatial.test_photo_id')::uuid;
     raise exception 'Visitor can write results'; exception when insufficient_privilege then null; end;
 end $$;
