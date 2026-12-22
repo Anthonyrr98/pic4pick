@@ -403,7 +403,8 @@ private struct DevelopingFilmImage: View {
     let photo: Photo
     let session: UUID?
     let onFinish: () -> Void
-    @State private var opacity = 1.0
+    @State private var negativeOpacity = 1.0
+    @State private var emulsionOpacity = 0.9
 
     var body: some View {
         Image(uiImage: framed).resizable().scaledToFit()
@@ -412,14 +413,14 @@ private struct DevelopingFilmImage: View {
                     let scale = geometry.size.width / framed.size.width
                     let insets = SpatialMath.frameInsets(width: negative.size.width, height: negative.size.height,
                         film: photo.isFilm, stock: photo.frameStock)
-                    Image(uiImage: negative).resizable()
-                        .overlay {
-                            RadialGradient(colors: [.clear, Color.hex(0x271407).opacity(0.6)],
-                                center: .topLeading, startRadius: 15, endRadius: max(60, geometry.size.width))
-                        }
-                        .frame(width: negative.size.width * scale, height: negative.size.height * scale)
-                        .opacity(opacity)
-                        .offset(x: insets.left * scale, y: insets.top * scale)
+                    ZStack {
+                        Image(uiImage: negative).resizable().opacity(negativeOpacity)
+                        RadialGradient(colors: [.clear, Color.hex(0x271407).opacity(0.72), Color.hex(0x170C06)],
+                            center: UnitPoint(x: 0.34, y: 0.38), startRadius: 10, endRadius: max(60, geometry.size.width * 0.72))
+                            .opacity(emulsionOpacity)
+                    }
+                    .frame(width: negative.size.width * scale, height: negative.size.height * scale)
+                    .offset(x: insets.left * scale, y: insets.top * scale)
                 }.allowsHitTesting(false)
             }
             .task(id: session) {
@@ -430,8 +431,9 @@ private struct DevelopingFilmImage: View {
                 let shouldDevelop = await ImageCache.shared.shouldDevelop(photoID: photo.id, session: session)
                 guard !Task.isCancelled else { return }
                 if shouldDevelop {
+                    withAnimation(.easeInOut(duration: 2.75).delay(0.15)) { negativeOpacity = 0 }
                     withAnimation(.easeInOut(duration: 3.2), completionCriteria: .removed) {
-                        opacity = 0
+                        emulsionOpacity = 0
                     } completion: { onFinish() }
                 } else { onFinish() }
             }
@@ -484,7 +486,7 @@ struct ZoomImage: UIViewRepresentable {
         coordinator.transition?.unregister(id: coordinator.photoID, imageView: coordinator.imageView)
     }
     @MainActor final class Coordinator: NSObject, UIScrollViewDelegate {
-        let imageView = PhotoZoomBitmapView()
+        let imageView = PhotoZoomBitmapView(frame: .zero)
         var panelDriver: PhotoPanelPanDriver?
         weak var transition: PhotoPreviewSession?
         var photoID = ""
@@ -504,6 +506,14 @@ struct ZoomImage: UIViewRepresentable {
 @MainActor
 final class PhotoZoomBitmapView: UIView {
     private(set) var image: UIImage?
+    private let watermark = PhotoViewerWatermark(frame: .zero)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addSubview(watermark)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
     func setImage(_ image: UIImage) {
         guard self.image !== image, let bitmap = image.cgImage else { return }
@@ -515,6 +525,44 @@ final class PhotoZoomBitmapView: UIView {
         layer.contents = bitmap
         CATransaction.commit()
         self.image = image
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let image else { return }
+        watermark.place(in: PhotoTransitionState.imageRect(size: image.size, in: bounds, fill: false))
+    }
+}
+
+@MainActor
+final class PhotoViewerWatermark: UIImageView {
+    private static let wordmark = Bundle.module.url(forResource: "brand-wordmark", withExtension: "png")
+        .flatMap { UIImage(contentsOfFile: $0.path)?.withRenderingMode(.alwaysTemplate) }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        image = Self.wordmark
+        contentMode = .scaleAspectFit
+        tintColor = UIColor.white.withAlphaComponent(0.78)
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.55
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+        layer.shadowRadius = 2
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
+
+    func place(in photoRect: CGRect) {
+        let x = min(24, max(14, photoRect.width * 0.04))
+        let y = min(24, max(14, photoRect.height * 0.03))
+        let ratio = (image?.size.width ?? 1496) / (image?.size.height ?? 520)
+        let width = max(0, min(180, max(88, photoRect.width * 0.28),
+            photoRect.width - 2 * x, (photoRect.height - 2 * y) * ratio))
+        let height = width / ratio
+        frame = CGRect(x: photoRect.minX + x, y: photoRect.maxY - y - height, width: width, height: height)
     }
 }
 

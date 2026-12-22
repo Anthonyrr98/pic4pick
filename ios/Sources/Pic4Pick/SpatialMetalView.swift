@@ -41,6 +41,7 @@ struct SpatialMetalView: UIViewRepresentable {
 final class SpatialSurface: UIView {
     private let content: SpatialContent
     private let still = UIImageView()
+    private let watermark = PhotoViewerWatermark(frame: .zero)
     private var metal: MTKView?
     private var renderer: SpatialMetalRenderer?
     private var previousSize: CGSize = .zero
@@ -69,6 +70,7 @@ final class SpatialSurface: UIView {
         } catch {
             Task { @MainActor in onFailure("空间渲染初始化失败，请重新打开。") }
         }
+        addSubview(watermark)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
@@ -82,6 +84,7 @@ final class SpatialSurface: UIView {
         let rect = content.photoRect
         metal?.frame = CGRect(x: origin.x + rect.minX * scale, y: origin.y + rect.minY * scale,
             width: rect.width * scale, height: rect.height * scale)
+        watermark.place(in: still.frame)
         renderer?.resize(recalibrate: previousSize != bounds.size)
         previousSize = bounds.size
     }

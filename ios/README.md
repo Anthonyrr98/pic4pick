@@ -2,7 +2,9 @@
 
 SwiftUI 原生 iOS 客户端，最低 iOS 17。源码和构建工程位于本目录，使用 WSL Ubuntu、Swift 和 xtool，手机通过 Windows Apple Mobile Device Service 转接连接。
 
-## 功能（源码 1.7.6，构建 149）
+## 功能（源码 1.7.7，构建 150）
+
+- 胶片作品集中在胶片分区。图库卡片、详情和空间场景按五种胶卷自动匹配网页同源边框，横竖照片均保留完整画面。旧胶卷别名显示为官方英文名。负片与暗房色罩在 3.2 秒内淡出。详情左下角显示品牌水印，保存原图使用源文件。
 
 - 信息面板改为连续长页：地理位置下面可继续向上滚到光圈、快门、相机等，底部分区按钮可定位并随滚动更新。在参数卡片、空白或地图区域下拉，内容回顶后可收起；零尺寸几何桥不再遮挡触摸。图片保持同一 bitmap 连续移动／裁剪，原生进度只驱动轻量变换节点。当前用户已确认上下滚动和收起正常，最后反馈目前没有明显卡顿或跳动；没有实测帧率数据。
 
@@ -134,7 +136,7 @@ bash scripts/build.sh install
 bash scripts/build.sh ipa
 ```
 
-输出在 `ios/xtool/`。源码包 ID 为 `com.rlzhao.pic4pick`；当前个人开发者签名后的设备包 ID 为 `XTL-DMY7H5LD37.com.rlzhao.pic4pick`。这是个人开发签名，受 Apple 的有效期和设备限制，过期后重新安装；尚未提交 App Store。
+输出在 `ios/xtool/`。源码包 ID 为 `com.rlzhao.pic4pick`。本机 iPhone 上的个人开发签名包 ID 为 `XTL-DMY7H5LD37.com.rlzhao.pic4pick.DMY7H5LD37`。覆盖安装时，交给 xtool 签名的临时包使用 `com.rlzhao.pic4pick.DMY7H5LD37`，由 xtool 添加签名团队前缀。个人开发签名受 Apple 的有效期和设备限制，过期后重新安装。尚未提交 App Store。
 
 Windows 苹果转接配置失效时，按环境说明重新运行 `configure-apple-relay.ps1`；不需要 USBIP attach。当前手机的旧版 debugserver 自动启动和 screenshotr 截图接口不可用，安装后从手机桌面打开 App。
 
@@ -158,6 +160,7 @@ PIC4PICK_DEVELOPMENT_TEAM=YOURTEAMID PIC4PICK_BUILD_NUMBER=105 \
 
 ## 验证记录
 
+- 2026-12-22，1.7.7（150）使用官方 xtool 2.0.0-beta.5 编译并签名，通过 USB 覆盖安装。设备查询确认「见远方」为 1.7.7（150）。[真机验收记录](WEB-PARITY.md#177150真机验收)包含四边完整性、五款边框、3.2 秒显影与截图。
 - 2026-12-15，源码 1.7.6（149）更新多词搜索、地图选区、点赞重试和辅助功能。隔离配置的 Debug 与 Release 交叉编译通过。详见 [优化计划](OPTIMIZATION-PLAN.md) 的回归结果、模型性能对照和待测项目。未签名或安装。
 
 - 2026-11-06，1.7.2 构建 44 将桌面／系统名称改为「见远方」，图标替换为用户提供的雪山照片，保存权限提示同步新名称。图标源文件与用户文件逐字节一致，安装包使用新 AppIcon；图标维护脚本改为验证／导入用户 PNG，不再生成旧光圈。回归检查、无警告 Release 编译／签名及 IPA 名称／版本／图标引用核对通过；已覆盖安装，设备查询确认名称「见远方」、版本 1.7.2（44）。
