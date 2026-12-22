@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "spatial:worker": "node scripts/spatial-gpu/worker.mjs",
+    "spatial:publish": "node scripts/spatial-gpu/publish.mjs",
     "deploy:oss": "node --env-file-if-exists=.env.oss.local scripts/deploy-oss.mjs",
     "publish:oss": "npm run build && npm run deploy:oss --",
     "lint": "eslint .",

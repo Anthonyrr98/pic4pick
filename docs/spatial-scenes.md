@@ -60,6 +60,20 @@ node scripts/spatial-gpu/worker.mjs --once
 
 ## 验证和发布
 
+在 Windows GPU 主机、仓库根目录运行。
+
+```powershell
+npm run spatial:publish
+```
+
+命令使用本机 Supabase CLI 登录和 worker 已有的 `server/.env` 配置。它先在生产项目核对模型版本迁移，缺少时应用，然后重启本机 GPU worker，通过生产队列处理一张隐藏的临时照片。验收读取 `photo_spatial.model`、`status` 和 OSS 深度图，成功后删除临时记录及深度图。worker 日志在 `.artifacts/spatial-worker/worker.log`。
+
+有新增空间深度迁移时，将 `supabase/migrations/` 下对应的 SQL 文件名传给命令。可传多个文件名，按版本顺序应用，本次已生效的迁移只核验记录。
+
+```powershell
+npm run spatial:publish -- <迁移文件名.sql>
+```
+
 - `node --test scripts/spatial-worker.test.mjs` 在离线环境下验证深度图清理、分页异常和原图大小限制，无需启动 GPU 或连接云端。
 - `node --test scripts/spatial-input.test.mjs scripts/precomputed-spatial-depth.test.mjs`：取消、版本缓存、后台等待、离线提示、尺寸检查及姿态映射。
 - `scripts/spatial-gpu/db-contract-test.sql`：临时事务验证领取、重试、旧租约、照片替换、隐藏访问、匿名权限与删除级联，最终回滚。

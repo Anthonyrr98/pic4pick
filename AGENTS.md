@@ -14,7 +14,7 @@
 2. 更新并重启生产 GPU worker，确认它连接的是生产 Supabase，并在处理任务时加载本次目标模型。
 3. 通过生产队列实际处理一张测试照片。确认 `photo_spatial.status` 为 `ready`、`photo_spatial.model` 与本次目标模型版本一致，再报告上线成功。使用临时测试记录时，验收后清理该记录及生成的深度文件。
 
-部署命令和日志位置见[空间场景部署说明](docs/spatial-scenes.md)。
+在 Windows GPU 主机执行 `npm run spatial:publish` 完成上述流程。本次有新增迁移时，将对应 SQL 文件名作为命令参数传入。用法和日志位置见[空间场景部署说明](docs/spatial-scenes.md)。
 
 ## 胶片照片上传与边框
 
