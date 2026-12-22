@@ -77,6 +77,22 @@ try {
   await fixture.evaluate(() => window.p6.setMounted(false));
   await fixture.waitForFunction(() => window.p6.animations() === 0);
 
+  // Finish the exit animation while the component stays mounted (it returns
+  // null). The reverted progress tween must not write through cleared refs.
+  await fixture.evaluate(() => window.p6.setMounted(true));
+  await fixture.evaluate(() => window.p6.setUpload({
+    progress: 10, isVisible: true, fileName: 'exit-finish.jpg', statusLabel: '正在上传',
+  }));
+  await fixture.waitForFunction(() => document.querySelector('.upload-progress-percentage')?.textContent === '10%');
+  await fixture.evaluate(() => window.p6.setUpload({
+    progress: 100, isVisible: true, fileName: 'exit-finish.jpg', statusLabel: '上传完成',
+  }));
+  await fixture.waitForTimeout(80);
+  await fixture.evaluate(() => window.p6.setUpload(previous => ({ ...previous, isVisible: false })));
+  await fixture.locator('.upload-progress-anchor').waitFor({ state: 'detached' });
+  await fixture.waitForTimeout(800);
+  assert.deepEqual(errors, [], 'Reverting the progress tween after the exit must not throw');
+
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(url => {

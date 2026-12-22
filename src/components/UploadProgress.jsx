@@ -26,23 +26,31 @@ export function UploadProgress({ progress, fileName, isVisible, uploadedBytes, t
 
   useGSAP(() => {
     if (!present) return;
+    // Keep the DOM nodes for this animation run. If the exit finishes while
+    // the component remains mounted (it renders null), React clears the refs
+    // before this context is reverted; reading them in onUpdate would throw
+    // and leave GSAP's context tree corrupted.
+    const fill = fillRef.current;
+    const percentage = percentageRef.current;
+    const bar = barRef.current;
+    if (!fill || !percentage || !bar) return;
     const media = gsap.matchMedia();
     media.add({ reduce: '(prefers-reduced-motion: reduce)', animate: '(prefers-reduced-motion: no-preference)' }, context => {
       let lastInteger = -1;
       const writePercentage = () => {
-        const integer = Math.round(Number(gsap.getProperty(fillRef.current, 'scaleX')) * 100);
+        const integer = Math.round(Number(gsap.getProperty(fill, 'scaleX')) * 100);
         if (integer === lastInteger) return;
         lastInteger = integer;
-        percentageRef.current.textContent = `${integer}%`;
-        barRef.current.setAttribute('aria-valuenow', String(integer));
+        percentage.textContent = `${integer}%`;
+        bar.setAttribute('aria-valuenow', String(integer));
       };
-      const to = gsap.quickTo(fillRef.current, 'scaleX', {
+      const to = gsap.quickTo(fill, 'scaleX', {
         duration: FEEDBACK_MOTION.progress, ease: FEEDBACK_MOTION.ease, onUpdate: writePercentage,
       });
       updateRef.current = value => {
         if (value === 0 || context.conditions.reduce) {
           to.tween.pause();
-          gsap.set(fillRef.current, { scaleX: value / 100 });
+          gsap.set(fill, { scaleX: value / 100 });
           writePercentage();
         }
         else to(value / 100);
@@ -106,4 +114,3 @@ export function UploadProgress({ progress, fileName, isVisible, uploadedBytes, t
     </div>
   );
 }
-
