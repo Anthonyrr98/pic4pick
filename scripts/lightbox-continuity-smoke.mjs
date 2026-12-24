@@ -16,7 +16,7 @@ const photos = [
 // Freeze the actual lightbox decode after load, independently of the browser's
 // image cache. Capture preload attributes before the app discards the Image.
 function observeImages() {
-  sessionStorage.setItem('pic4pick_intro_seen', '1');
+  sessionStorage.setItem('pic4pick_skip_intro', '1');
   localStorage.setItem('pic4pick_env_overrides', JSON.stringify({
     VITE_SUPABASE_URL: 'https://lightbox-data.invalid', VITE_SUPABASE_ANON_KEY: 'sb_publishable_fixture',
     VITE_API_BASE_URL: 'https://lightbox-api.invalid',

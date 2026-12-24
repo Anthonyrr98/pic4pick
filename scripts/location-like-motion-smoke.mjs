@@ -184,7 +184,7 @@ try {
   // Exercise the real page, optimistic like handler, map marker, and lightbox.
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   await context.addInitScript(() => {
-    sessionStorage.setItem('pic4pick_intro_seen', '1');
+    sessionStorage.setItem('pic4pick_skip_intro', '1');
     localStorage.setItem('camarts_liked_photos', JSON.stringify(['p5-real']));
     localStorage.setItem('pic4pick_env_overrides', JSON.stringify({
       VITE_SUPABASE_URL: 'https://p5-data.invalid', VITE_SUPABASE_ANON_KEY: 'sb_publishable_fixture',

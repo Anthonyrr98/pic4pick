@@ -96,18 +96,17 @@ try {
   const photos = [1,2].map(number=>({id:'entry-'+number,title:'Opening '+number,
     status:'approved',hidden:false,category:number===1?'latest':'film',
     image_url:'https://entry-images.invalid/'+(number===1?'landscape':'portrait')+'.svg'}));
-  const setup = async ({reduced=false,unavailable=false,seen=false}={}) => {
+  const setup = async ({reduced=false,unavailable=false,legacySession=false}={}) => {
     const context=await browser.newContext({viewport:{width:1200,height:900},reducedMotion:reduced?'reduce':'no-preference'});
-    await context.addInitScript(({unavailable,seen})=>{
+    await context.addInitScript(({unavailable,legacySession})=>{
       localStorage.setItem('pic4pick_env_overrides',JSON.stringify({VITE_SUPABASE_URL:'https://entry-data.invalid',
         VITE_SUPABASE_ANON_KEY:'sb_publishable_fixture',VITE_API_BASE_URL:'https://entry-api.invalid'}));
-      if(seen)sessionStorage.setItem('pic4pick_intro_seen','1');
+      if(legacySession)sessionStorage.setItem('pic4pick_intro_seen','1');
       if(unavailable){
-        const get=Storage.prototype.getItem,set=Storage.prototype.setItem;
-        Storage.prototype.getItem=function(key){if(this===sessionStorage&&key==='pic4pick_intro_seen')throw new Error('Unavailable');return get.call(this,key)};
-        Storage.prototype.setItem=function(key,value){if(this===sessionStorage&&key==='pic4pick_intro_seen')throw new Error('Unavailable');return set.call(this,key,value)};
+        const get=Storage.prototype.getItem;
+        Storage.prototype.getItem=function(key){if(this===sessionStorage&&key==='pic4pick_skip_intro')throw new Error('Unavailable');return get.call(this,key)};
       }
-    },{unavailable,seen});
+    },{unavailable,legacySession});
     await context.route('https://entry-data.invalid/**',route=>route.fulfill({json:[]}));
     await context.route('**/rest/v1/photos?**',route=>route.fulfill({json:photos}));
     await context.route('https://entry-api.invalid/**',route=>route.fulfill({json:{}}));
@@ -168,8 +167,15 @@ try {
       'The header starts entering under the cover, without a second fade from zero');
     await initial.page.locator('.photo-card').first().waitFor();
     await initial.page.waitForFunction(()=>document.querySelector('.app-header').style.opacity==='');
-    await initial.page.reload({waitUntil:'networkidle'});
-    assert.equal(await initial.page.locator('.app-intro').count(),0,'Same-session navigation skips the intro');
+    await initial.page.reload({waitUntil:'domcontentloaded'});
+    await initial.page.waitForFunction(()=>{
+      const canvas=document.querySelector('canvas.app-intro');
+      if (!canvas) return false;
+      const [r,g,b,a]=canvas.getContext('2d').getImageData(0,0,1,1).data;
+      return a===255 && g>b && b>r;
+    },undefined,{timeout:5000});
+    await initial.page.locator('canvas.app-intro.is-revealing').waitFor();
+    await initial.page.locator('.app-intro').waitFor({state:'detached'});
     const trigger=initial.page.getByRole('button',{name:/切换主题/});
     await trigger.click();
     const menu=initial.page.locator('.theme-popover');
@@ -205,7 +211,7 @@ try {
   } finally {releaseRoute();await initial.context.close()}
 
   for (const offline of [false,true]) {
-    const {context,page}=await setup();
+    const {context,page}=await setup({legacySession:true});
     try {
       await page.setViewportSize({width:390,height:844});
       if (offline) await context.route('https://entry-images.invalid/**',route=>route.abort());
@@ -239,7 +245,8 @@ try {
 
   for(const options of [{reduced:true},{unavailable:true}]){
     const {context,page}=await setup(options);
-    await page.goto(baseUrl,{waitUntil:'networkidle'});
+    await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
+    await page.locator('canvas.app-intro').waitFor();
     await page.locator('.app-loading-screen').waitFor({state:'detached'});
     await page.locator('.photo-card').first().waitFor();
     assert.equal(await page.locator('.app-intro').count(),0);
@@ -251,5 +258,5 @@ try {
   assert.equal(await admin.page.locator('.app-intro').count(),0,'Admin route never waits for the brand intro');
   await admin.context.close();
   assert.deepEqual(errors,[]);
-  console.log('P3 motion passed: one intro/lazy-page handoff, session/admin/storage/reduced motion, StrictMode entry, refresh/reorder/source replacement, new-photo-only entry, reversible menu, theme changes, focus and cleanup.');
+  console.log('P3 motion passed: intro/lazy-page handoff, reload/legacy session/admin/storage/reduced motion, StrictMode entry, refresh/reorder/source replacement, new-photo-only entry, reversible menu, theme changes, focus and cleanup.');
 } finally {await browser.close()}

@@ -87,7 +87,7 @@ try {
   const setup = async (options = {}, preset = 'js_whitesmoke', mapboxToken = 'disabled') => {
     const context = await browser.newContext({ viewport: { width: 1146, height: 956 }, ...options });
     await context.addInitScript(({ preset, mapboxToken }) => {
-      sessionStorage.setItem('pic4pick_intro_seen', '1');
+      sessionStorage.setItem('pic4pick_skip_intro', '1');
       localStorage.setItem('pic4pick_env_overrides', JSON.stringify({ VITE_MAP_STYLE_PRESET: preset,
         VITE_AMAP_WEB_KEY: 'test-key', VITE_AMAP_SECURITY_JS_CODE: 'test-code', VITE_MAPBOX_PUBLIC_TOKEN: mapboxToken }));
     }, { preset, mapboxToken });

@@ -206,7 +206,7 @@ try {
   // after pagination must commit its first page before layout measurement.
   const context=await browser.newContext({viewport:{width:1440,height:1000}});
   await context.addInitScript(()=>{
-    sessionStorage.setItem('pic4pick_intro_seen','1');
+    sessionStorage.setItem('pic4pick_skip_intro','1');
     localStorage.setItem('pic4pick_env_overrides',JSON.stringify({
       VITE_SUPABASE_URL:'https://p4-data.invalid',VITE_SUPABASE_ANON_KEY:'sb_publishable_fixture',
       VITE_API_BASE_URL:'https://p4-api.invalid'

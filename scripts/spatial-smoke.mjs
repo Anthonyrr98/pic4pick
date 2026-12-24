@@ -34,7 +34,7 @@ async function openFixture(options = {}) {
     if (['warning', 'error'].includes(message.type())) console.log(message.text());
   });
   await page.addInitScript(({ photos, permission, saveData }) => {
-    sessionStorage.setItem('pic4pick_intro_seen', '1');
+    sessionStorage.setItem('pic4pick_skip_intro', '1');
     localStorage.setItem('camarts_approved_photos', JSON.stringify(photos));
     window.__spatialPermissionCalls = 0;
     if (typeof saveData === 'boolean') {

@@ -19,7 +19,7 @@ let exifRequests = 0;
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
   await context.addInitScript(() => {
-    sessionStorage.setItem('pic4pick_intro_seen', '1');
+    sessionStorage.setItem('pic4pick_skip_intro', '1');
     localStorage.setItem('pic4pick_env_overrides', JSON.stringify({ VITE_MAP_STYLE_PRESET: 'street', VITE_AMAP_WEB_KEY: '', VITE_AMAP_KEY: '' }));
     // Exercise denial and an explicit retry without opening a browser permission prompt.
     window.locationAttempts = 0;

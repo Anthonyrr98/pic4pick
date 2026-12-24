@@ -119,7 +119,7 @@ try {
   for (const reducedMotion of ['no-preference', 'reduce']) {
     const app = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion, hasTouch: true });
     await app.addInitScript(() => {
-      sessionStorage.setItem('pic4pick_intro_seen', '1');
+      sessionStorage.setItem('pic4pick_skip_intro', '1');
       localStorage.setItem('pic4pick_env_overrides', JSON.stringify({
         VITE_SUPABASE_URL: 'https://motion-data.invalid', VITE_SUPABASE_ANON_KEY: 'sb_publishable_fixture',
         VITE_API_BASE_URL: 'https://motion-api.invalid',

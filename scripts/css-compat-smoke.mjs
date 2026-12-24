@@ -15,7 +15,7 @@ let cases = 0;
 try {
   const page = await browser.newPage({ reducedMotion: 'reduce' });
   await page.addInitScript(base => {
-    sessionStorage.setItem('pic4pick_intro_seen', '1');
+    sessionStorage.setItem('pic4pick_skip_intro', '1');
     localStorage.setItem('auth_token', 'css-fixture');
     localStorage.setItem('pic4pick_env_overrides', JSON.stringify({ VITE_API_BASE_URL: base,
       VITE_SUPABASE_URL: 'https://css-fixture.invalid', VITE_SUPABASE_ANON_KEY: 'sb_publishable_test', VITE_MAP_STYLE_PRESET: 'street' }));

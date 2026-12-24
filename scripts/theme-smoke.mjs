@@ -15,7 +15,7 @@ try {
   if (artifacts) await mkdir(artifacts, { recursive: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 980 } });
   await context.addInitScript(() => {
-    sessionStorage.setItem('pic4pick_intro_seen', '1');
+    sessionStorage.setItem('pic4pick_skip_intro', '1');
     // This fixture asserts a MapLibre panel even on machines configured for Mapbox.
     localStorage.setItem('pic4pick_env_overrides', JSON.stringify({
       VITE_MAP_STYLE_PRESET: 'street', VITE_MAPBOX_PUBLIC_TOKEN: 'disabled',
@@ -111,7 +111,7 @@ try {
   const fallbackContext = await browser.newContext();
   await fallbackContext.addInitScript(() => {
     localStorage.setItem('pic4pick_theme', 'midnight');
-    sessionStorage.setItem('pic4pick_intro_seen', '1');
+    sessionStorage.setItem('pic4pick_skip_intro', '1');
   });
   const fallbackPage = await fallbackContext.newPage();
   await fallbackPage.goto(baseUrl, { waitUntil: 'networkidle' });
