@@ -94,7 +94,8 @@ try {
   await fixtureContext.close();
 
   const photos = [1,2].map(number=>({id:'entry-'+number,title:'Opening '+number,
-    status:'approved',hidden:false,category:'latest',image_url:'https://entry-images.invalid/photo.svg'}));
+    status:'approved',hidden:false,category:number===1?'latest':'film',
+    image_url:'https://entry-images.invalid/'+(number===1?'landscape':'portrait')+'.svg'}));
   const setup = async ({reduced=false,unavailable=false,seen=false}={}) => {
     const context=await browser.newContext({viewport:{width:1200,height:900},reducedMotion:reduced?'reduce':'no-preference'});
     await context.addInitScript(({unavailable,seen})=>{
@@ -110,8 +111,11 @@ try {
     await context.route('https://entry-data.invalid/**',route=>route.fulfill({json:[]}));
     await context.route('**/rest/v1/photos?**',route=>route.fulfill({json:photos}));
     await context.route('https://entry-api.invalid/**',route=>route.fulfill({json:{}}));
-    await context.route('https://entry-images.invalid/**',route=>route.fulfill({contentType:'image/svg+xml',body:
-      '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><path fill="#778f83" d="M0 0h600v400H0z"/></svg>'}));
+    await context.route('https://entry-images.invalid/**',route=>{
+      const portrait=route.request().url().endsWith('portrait.svg');
+      return route.fulfill({contentType:'image/svg+xml',headers:{'Access-Control-Allow-Origin':'*'},body:
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${portrait?400:600}" height="${portrait?600:400}"><rect width="100%" height="100%" fill="${portrait?'#b8181a':'#178f83'}"/></svg>`});
+    });
     const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
     return {context,page};
   };
@@ -125,6 +129,12 @@ try {
     await initial.page.locator('.app-intro').waitFor();
     await initial.page.waitForTimeout(1150);
     assert.equal(await initial.page.locator('.app-loading-screen').count(),1,'Initial loading never stacks two screens');
+    assert.ok(await initial.page.locator('canvas.app-intro').evaluate(canvas => {
+      const ctx = canvas.getContext('2d');
+      const [r,g,b,a] = ctx.getImageData(0, 0, 1, 1).data;
+      return canvas.clientWidth === innerWidth && canvas.clientHeight === innerHeight &&
+        a === 255 && g > b && b > r;
+    }), 'The landscape photo fills the desktop viewport, including the scrollbar gutter');
     assert.equal(await initial.page.locator('.app-intro').evaluate(el=>getComputedStyle(el).opacity),'1','Intro waits for the lazy page instead of revealing a blank route');
     await initial.page.evaluate(()=>{
       const cover = document.querySelector('.app-intro');
@@ -138,7 +148,22 @@ try {
       observer.observe(document.body, {subtree:true, attributes:true, attributeFilter:['style']});
     });
     releaseRoute();
+    // A cold dev server can still be compiling the lazy gallery chunk.
+    await initial.page.locator('canvas.app-intro.is-revealing').waitFor();
+    await initial.page.waitForFunction(() => {
+      const canvas = document.querySelector('canvas.app-intro.is-revealing');
+      if (!canvas) return false;
+      const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+      let clear = 0, opaque = 0;
+      for (let i = 3; i < data.length; i += 4 * 127) {
+        if (data[i] === 0) clear++;
+        if (data[i] === 255) opaque++;
+      }
+      return clear > 500 && opaque > 500;
+    }, undefined, {timeout:5000});
+    assert.ok(await initial.page.locator('.app-header').evaluate(el=>!!el.closest('[inert]')));
     await initial.page.locator('.app-intro').waitFor({state:'detached'});
+    assert.ok(await initial.page.locator('.app-header').evaluate(el=>!el.closest('[inert]')));
     assert.equal(await initial.page.evaluate(()=>window.overlap),true,
       'The header starts entering under the cover, without a second fade from zero');
     await initial.page.locator('.photo-card').first().waitFor();
@@ -178,6 +203,24 @@ try {
     assert.equal(await initial.page.locator('.theme-transition-wash').evaluate(el=>getComputedStyle(el).opacity),'0',
       'A theme change skipped during reduced motion does not replay later');
   } finally {releaseRoute();await initial.context.close()}
+
+  for (const offline of [false,true]) {
+    const {context,page}=await setup();
+    try {
+      await page.setViewportSize({width:390,height:844});
+      if (offline) await context.route('https://entry-images.invalid/**',route=>route.abort());
+      await page.goto(baseUrl,{waitUntil:'domcontentloaded'});
+      await page.waitForFunction(()=>{
+        const el=document.querySelector('canvas.app-intro');
+        return el?.getContext('2d').getImageData(0,0,1,1).data[3]===255;
+      });
+      const [red,green,blue]=await page.locator('canvas.app-intro').evaluate(el=>
+        [...el.getContext('2d').getImageData(0,0,1,1).data]);
+      if (offline) assert.ok(blue>green && green>red,'Failed photos fall back to the snowy mountains');
+      else assert.ok(red>green && red>blue,'Portrait screens can select a vertical film photo');
+      await page.locator('.app-intro').waitFor({state:'detached'});
+    } finally {await context.close()}
+  }
 
   const changing=await setup();
   let releaseChanging;

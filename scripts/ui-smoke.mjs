@@ -47,6 +47,7 @@ try {
   page.on('pageerror', (error) => errors.push(error.message));
 
   await page.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+  await page.locator('.app-intro').waitFor({ state: 'detached' });
   await page.locator('.photo-card').first().waitFor({ state: 'visible' });
 
   const cards = page.locator('.photo-card');
@@ -64,17 +65,18 @@ try {
     const image = document.querySelector('.lightbox.active .lightbox-media img');
     return image?.complete && image.naturalWidth >= image.clientWidth;
   }, undefined, { timeout: 20_000 });
-  const lightboxCurrentSrc = await dialog.locator('.lightbox-media img').evaluate((image) => image.currentSrc);
+  const currentImage = dialog.locator('.lightbox-media img:not(.lightbox-outgoing-image)');
+  const lightboxCurrentSrc = await currentImage.evaluate((image) => image.currentSrc);
   if (/\/ore\/(?!hd\/)/i.test(lightboxCurrentSrc)) {
     throw new Error('Lightbox is upscaling the stored thumbnail instead of using the original image');
   }
-  const lightboxObjectFit = await dialog.locator('.lightbox-media img').evaluate(
+  const lightboxObjectFit = await currentImage.evaluate(
     (image) => getComputedStyle(image).objectFit
   );
   if (lightboxObjectFit !== 'contain') {
     throw new Error('Lightbox image is cropped instead of preserving the original composition');
   }
-  const lightboxRatios = await dialog.locator('.lightbox-media img').evaluate((image) => {
+  const lightboxRatios = await currentImage.evaluate((image) => {
     const frame = image.closest('.lightbox-media').getBoundingClientRect();
     return {
       frame: frame.width / frame.height,
@@ -105,7 +107,7 @@ try {
       const image = document.querySelector('.lightbox.active .lightbox-media img');
       return image?.complete && image.naturalWidth > image.naturalHeight;
     });
-    const landscapeRatios = await dialog.locator('.lightbox-media img').evaluate((image) => {
+    const landscapeRatios = await currentImage.evaluate((image) => {
       const frame = image.closest('.lightbox-media').getBoundingClientRect();
       return { frame: frame.width / frame.height, image: image.naturalWidth / image.naturalHeight };
     });
@@ -131,7 +133,7 @@ try {
   if (initialTab === nextTab) throw new Error('Arrow-key tab navigation did not change the filter');
 
   await page.getByRole('button', { name: '发现', exact: true }).click();
-  await page.locator('#mapCanvas.maplibregl-map, #mapCanvas.amap-container').waitFor({ state: 'visible', timeout: 15_000 });
+  await page.locator('#mapCanvas.mapboxgl-map, #mapCanvas.maplibregl-map, #mapCanvas.amap-container').waitFor({ state: 'visible', timeout: 15_000 });
   await page.getByRole('button', { name: '图库', exact: true }).click();
   await page.locator('.photo-card').first().waitFor({ state: 'visible' });
   await page.waitForTimeout(700);
@@ -190,6 +192,7 @@ try {
   const mobilePage = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
   mobilePage.on('pageerror', (error) => errors.push(error.message));
   await mobilePage.goto(`${baseUrl}/`, { waitUntil: 'networkidle' });
+  await mobilePage.locator('.app-intro').waitFor({ state: 'detached' });
   await mobilePage.locator('.photo-card').first().waitFor({ state: 'visible' });
   const mobileColumns = await mobilePage.locator('.photo-card').first().evaluate((element) => {
     const first = element.getBoundingClientRect();

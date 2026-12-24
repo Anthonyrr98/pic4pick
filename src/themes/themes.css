@@ -378,8 +378,6 @@ html { background: var(--bg); scrollbar-color: var(--muted) var(--bg); }
 :root[data-theme] .admin-login-card input:focus-visible { border-color: var(--accent) !important; box-shadow: var(--focus-ring); }
 :root[data-theme] :is(.admin-login-back, .admin-login-brand) { color: var(--muted); }
 :root[data-theme] .admin-login-back:hover { color: var(--text); }
-:root[data-theme] .app-loading-screen { background: radial-gradient(ellipse at 50% 38%, rgb(var(--accent-rgb) / 0.1), transparent 58%), var(--bg); }
-:root[data-theme] .app-loading-screen p { color: var(--muted); }
 
 @media (max-width: 1024px) {
   .theme-trigger-label { display: none; }

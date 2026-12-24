@@ -1,4 +1,4 @@
-export const INTRO_MOTION = { hold: 0.42, fade: 0.18, mark: 0.22, sheen: 0.34, ease: 'power2.out' };
+export const INTRO_MOTION = { hold: 1, dissolve: 1.5 };
 export const ENTRY_MOTION = { duration: 0.28, ease: 'power3.out', headerGap: 0.035,
   rowGap: 0.04, maxRowDelay: 0.12, offset: 5, append: 0.18 };
 export const MENU_MOTION = { duration: 0.22, ease: 'power2.out', offset: -8,

@@ -14,23 +14,13 @@ const GalleryPage = lazy(() =>
   import('./pages/Gallery.jsx').then((module) => ({ default: module.GalleryPage }))
 );
 
-const INTRO_SESSION_KEY = 'pic4pick_intro_seen';
-
-const shouldSkipIntro = () => {
-  if (typeof window === 'undefined') return false;
-  if (window.location.hash.includes('/admin')) return true;
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return true;
-  try { return window.sessionStorage.getItem(INTRO_SESSION_KEY) === '1'; }
-  catch { return false; }
-};
-
-function PageReady({ onReady, children }) {
+function PageReady({ onReady, inert, children }) {
   useEffect(() => { onReady(); }, [onReady]);
-  return children;
+  return <div inert={inert}>{children}</div>;
 }
 
 function App() {
-  const [introVisible, setIntroVisible] = useState(() => !shouldSkipIntro());
+  const [introVisible, setIntroVisible] = useState(() => document.documentElement.hasAttribute('data-welcome'));
   const [introPlayed, setIntroPlayed] = useState(false);
   const [pageReady, setPageReady] = useState(false);
   const reveal = introPlayed && pageReady;
@@ -38,22 +28,18 @@ function App() {
   const markReady = useCallback(() => setPageReady(true), []);
   const dismissIntro = useCallback(() => setIntroVisible(false), []);
 
-  useEffect(() => {
-    if (!introVisible) return;
-    try { window.sessionStorage.setItem(INTRO_SESSION_KEY, '1'); }
-    catch { /* An unavailable session store must not block the opening sequence. */ }
-  }, [introVisible]);
-
   return (
     <ErrorBoundary>
       <EntryMotionContext.Provider value={!introVisible || reveal}>
         {introVisible && <AppIntro reveal={reveal} onPlayed={markIntroPlayed} onComplete={dismissIntro} />}
         <HashRouter>
           <Suspense fallback={introVisible ? null : <AppLoading />}>
-            <Routes>
-              <Route path="/" element={<PageReady onReady={markReady}><GalleryPage /></PageReady>} />
-              <Route path="/admin" element={<PageReady onReady={markReady}><AdminPage /></PageReady>} />
-            </Routes>
+            <PageReady onReady={markReady} inert={introVisible}>
+              <Routes>
+                <Route path="/" element={<GalleryPage />} />
+                <Route path="/admin" element={<AdminPage />} />
+              </Routes>
+            </PageReady>
           </Suspense>
         </HashRouter>
       </EntryMotionContext.Provider>

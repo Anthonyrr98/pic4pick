@@ -21,7 +21,25 @@
     <link rel="dns-prefetch" href="https://pic4pick-backend.onrender.com" />
     <link rel="preconnect" href="https://iwlwbnvhgxlnqozduhrp.supabase.co" crossorigin />
     <link rel="dns-prefetch" href="https://iwlwbnvhgxlnqozduhrp.supabase.co" />
-    <link rel="preload" as="image" href="/loa-loading.webp" type="image/webp" fetchpriority="high" />
+    <script>
+      // Decide before loading React so only first visits fetch the welcome artwork.
+      (() => {
+        if (location.hash.includes('/admin')) return;
+        try {
+          if (sessionStorage.getItem('pic4pick_intro_seen') === '1') return;
+          sessionStorage.setItem('pic4pick_intro_seen', '1');
+        } catch { /* The intro also works when storage is disabled. */ }
+        document.documentElement.setAttribute('data-welcome', '');
+        for (const href of ['/welcome-mountains.webp', '/loa-loading.webp']) {
+          const link = document.createElement('link');
+          Object.assign(link, { rel: 'preload', as: 'image', href, fetchPriority: href.includes('mountains') ? 'low' : 'high' });
+          document.head.append(link);
+        }
+      })();
+    </script>
+    <style>
+      html[data-welcome] #root:empty { position: fixed; inset: 0; background: #053861; }
+    </style>
     <meta
       name="description"
       content="Light of Anthony 是 Anthony 的个人摄影作品集，按时间、地点和胶片分类浏览旅途中的光影。"

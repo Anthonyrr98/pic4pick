@@ -1,6 +1,19 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 
+// Allow canvas sampling from local development ports without forwarding local credentials.
+const welcomeProxy = bucket => ({
+  target: `https://${bucket}.oss-cn-beijing.aliyuncs.com`,
+  changeOrigin: true,
+  rewrite: path => path.replace(/^\/__welcome\/(current|legacy)/, ''),
+  configure(proxy) {
+    proxy.on('proxyReq', request => {
+      request.removeHeader('cookie')
+      request.removeHeader('authorization')
+    })
+  },
+})
+
 // MapLibre registers built-in constructors for worker serialization. Give its
 // registry a separate key so those registrations cannot interfere with Mapbox.
 const isolateMapLibreRegistry = () => ({
@@ -71,6 +84,8 @@ export default defineConfig(({ command, mode }) => {
     port: 5173,
     host: true,
     proxy: {
+      '^/__welcome/current/(origin|ore)/': welcomeProxy('pic4pick'),
+      '^/__welcome/legacy/pic4pick/': welcomeProxy('websiteanthony'),
       // 代理 API 请求到后端服务器
       '/api': {
         target: 'http://localhost:3002',
