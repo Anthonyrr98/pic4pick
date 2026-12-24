@@ -73,6 +73,10 @@ struct WebsiteMap: UIViewRepresentable {
         return try? String(contentsOf: url, encoding: .utf8)
     }
 
+    static func prepareDocument() async {
+        _ = await mapDocument.value
+    }
+
     @MainActor static func hasCachedPhotoMap(id: String) -> Bool {
         cachedPhotoMap?.id == id
     }

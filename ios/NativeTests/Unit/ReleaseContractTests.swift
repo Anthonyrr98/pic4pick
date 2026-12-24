@@ -4,6 +4,26 @@ import XCTest
 @testable import Pic4Pick
 
 final class ReleaseContractTests: XCTestCase {
+    @MainActor func testWelcomePosterRendersBeforeAnimation() throws {
+        let surface = WelcomeSurface(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        surface.setNeedsLayout()
+        surface.layoutIfNeeded()
+        let contents = try XCTUnwrap(surface.layer.contents)
+        XCTAssertEqual(CFGetTypeID(contents as CFTypeRef), CGImage.typeID)
+    }
+
+    func testWelcomeArtworkDecodesFromApplicationBundle() throws {
+        let artwork = WelcomeArtwork()
+        for (image, width, height) in [
+            (artwork.mountains, 1125, 2436),
+            (artwork.wordmark, 1496, 520)
+        ] {
+            let bitmap = try XCTUnwrap(image?.cgImage)
+            XCTAssertEqual(bitmap.width, width)
+            XCTAssertEqual(bitmap.height, height)
+        }
+    }
+
     func testRejectsUnsafeEndpoints() {
         XCTAssertNil(ClientConfig.httpsURL("http://example.com"))
         XCTAssertNil(ClientConfig.httpsURL("https:///"))

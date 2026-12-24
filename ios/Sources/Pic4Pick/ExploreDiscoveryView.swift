@@ -3,7 +3,6 @@ import CoreText
 
 struct ExploreView: View {
     var selectedTab: Binding<Int> = .constant(1)
-    var preloading = false
     @EnvironmentObject private var store: GalleryStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -38,8 +37,8 @@ struct ExploreView: View {
             let layout = ExplorePanelLayout(availableHeight: Double(geometry.size.height),
                 topInset: Double(geometry.safeAreaInsets.top), bottomInset: Double(geometry.safeAreaInsets.bottom),
                 mapControlHeight: usesMapbox ? 34 : 24, searchRow: rowHeight)
-            let index = preloading ? nil : store.discoveryIndex
-            let featured = hasQuery ? [] : (index?.featured ?? [])
+            let index = store.discoveryIndex
+            let featured = hasQuery ? [] : index.featured
             let cardWidth = CGFloat(ExplorePanelLayout.cardWidth(for: Double(geometry.size.width)))
             Color.clear
             .allowsHitTesting(false)
@@ -52,26 +51,22 @@ struct ExploreView: View {
                 .ignoresSafeArea()
             }
             .overlay(alignment: .bottom) {
-                if let index {
-                    discoveryPanel(layout: layout, index: index, featured: featured, cardWidth: cardWidth)
-                        .frame(height: CGFloat(layout.expanded))
-                        .clipShape(panelShape)
-                        .background {
-                            panelShape.fill(.white)
-                                .shadow(color: .black.opacity(0.06), radius: 14, y: -3)
-                                .onTapGesture { }
-                        }
-                        .modifier(ExplorePanelOffset(motion: panelMotion, layout: layout, detent: detent))
-                }
+                discoveryPanel(layout: layout, index: index, featured: featured, cardWidth: cardWidth,
+                    bottomInset: geometry.safeAreaInsets.bottom)
+                    .frame(height: CGFloat(layout.expanded))
+                    .clipShape(panelShape)
+                    .background {
+                        panelShape.fill(.white)
+                            .shadow(color: .black.opacity(0.06), radius: 14, y: -3)
+                            .onTapGesture { }
+                    }
+                    .modifier(ExplorePanelOffset(motion: panelMotion, layout: layout, detent: detent))
             }
             .ignoresSafeArea(.container, edges: [.top, .bottom])
             .background(Color.hex(0xd7dcdf).ignoresSafeArea())
         }
         .foregroundStyle(Color.hex(0x202324))
         .environment(\.galleryAppearance, .paper)
-        .onChange(of: preloading) { _, warming in
-            if !warming && mapFailed { retryMap() }
-        }
         .onChange(of: searching) { _, focused in if focused { setDetent(.expanded) } }
         .onChange(of: selectedTab.wrappedValue) { _, tab in
             if tab != AppSection.explore.rawValue { searching = false; selectedCollection = nil }
@@ -109,7 +104,7 @@ struct ExploreView: View {
 
     private func mapSurface(layout: ExplorePanelLayout, attributionTop: Double) -> some View {
         let map = WebsiteMap(payload: .init(content: .init(config: store.mapConfig, locations: store.mapLocations,
-            active: isActive || preloading, compactMarkers: true, requireConfiguredStyle: true),
+            active: isActive, compactMarkers: true, requireConfiguredStyle: true),
             camera: .init(focus: focus, reduceMotion: reduceMotion)),
             baseURL: store.websiteURL,
             panelClearance: layout.height(at: detent),
@@ -119,14 +114,12 @@ struct ExploreView: View {
         return ExploreMapMotion(map: map, motion: panelMotion, layout: layout, detent: detent, active: isActive, usesMapbox: usesMapbox)
             .id(mapRetry)
             .overlay {
-                if !preloading {
-                    if mapFailed {
-                        VStack(spacing: 12) {
-                            Text("地图暂时无法加载").font(.subheadline)
-                            Button("重新加载地图", action: retryMap)
-                        }.padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-                    } else if !mapReady { mapLoading }
-                }
+                if mapFailed {
+                    VStack(spacing: 12) {
+                        Text("地图暂时无法加载").font(.subheadline)
+                        Button("重新加载地图", action: retryMap)
+                    }.padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                } else if !mapReady { mapLoading }
             }
     }
 
@@ -140,7 +133,8 @@ struct ExploreView: View {
         ProgressView().padding(16).background(.regularMaterial, in: Capsule())
     }
 
-    private func discoveryPanel(layout: ExplorePanelLayout, index: ExploreDiscoveryIndex, featured: [ExplorePlace], cardWidth: CGFloat) -> some View {
+    private func discoveryPanel(layout: ExplorePanelLayout, index: ExploreDiscoveryIndex, featured: [ExplorePlace],
+                                cardWidth: CGFloat, bottomInset: CGFloat) -> some View {
         VStack(spacing: 0) {
             Capsule().fill(Color.hex(0xbfc1c2)).frame(width: 36, height: 5)
                 .padding(.top, 4)
@@ -215,7 +209,7 @@ struct ExploreView: View {
                     }
                 }
                 .padding(.top, CGFloat(hasQuery ? 12 : ExplorePanelLayout.searchToTitle))
-                .padding(.bottom, CGFloat(BottomNavigationMetrics.contentClearance))
+                .padding(.bottom, bottomInset + 12)
                 .background {
                     PhotoPanelScrollBridge(interaction: .init(expanded: detent == .expanded, enabled: true,
                         changed: { panelMotion.update(-$0.vertical) },

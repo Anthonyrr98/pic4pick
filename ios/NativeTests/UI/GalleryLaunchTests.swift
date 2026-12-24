@@ -1,16 +1,33 @@
 import XCTest
 
 final class GalleryLaunchTests: XCTestCase {
-    @MainActor func testGalleryHeaderShowsSearchWithoutPrivacyShortcut() {
+    @MainActor private func launchGallery(arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
+        app.launchArguments += arguments
         app.launch()
+        XCTAssertFalse(app.buttons["welcomeExplore"].exists)
+        XCTAssertTrue(app.tabBars.buttons["图库"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.otherElements["welcomeScreen"].exists)
+        return app
+    }
+
+    @MainActor func testWelcomeStaysDismissedAfterForegrounding() {
+        let app = launchGallery()
+        XCTAssertTrue(app.tabBars.buttons["图库"].waitForExistence(timeout: 5))
+        XCUIDevice.shared.press(.home)
+        app.activate()
+        XCTAssertTrue(app.tabBars.buttons["图库"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.otherElements["welcomeScreen"].exists)
+    }
+
+    @MainActor func testGalleryHeaderShowsSearchWithoutPrivacyShortcut() {
+        let app = launchGallery()
         XCTAssertTrue(app.buttons["搜索作品"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.descendants(matching: .any)["privacyPolicy"].firstMatch.exists)
     }
 
     @MainActor func testGallerySearchClearsAndCloses() {
-        let app = XCUIApplication()
-        app.launch()
+        let app = launchGallery()
         let search = app.buttons["搜索作品"]
         XCTAssertTrue(search.waitForExistence(timeout: 10))
         search.tap()
@@ -25,12 +42,14 @@ final class GalleryLaunchTests: XCTestCase {
     }
 
     @MainActor func testDiscoverySearchAtLargeType() {
-        let app = XCUIApplication()
-        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        app.launch()
-        let explore = app.buttons["bottom-tab-1"]
+        let app = launchGallery(arguments: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        let tabs = app.tabBars.firstMatch
+        let gallery = tabs.buttons["图库"]
+        let explore = tabs.buttons["发现"]
         XCTAssertTrue(explore.waitForExistence(timeout: 10))
+        XCTAssertTrue(gallery.isSelected)
         explore.tap()
+        XCTAssertTrue(explore.isSelected)
         let field = app.textFields["locationSearch"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()

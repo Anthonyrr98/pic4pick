@@ -2,94 +2,118 @@ import SwiftUI
 
 // Keep categories in the same fixed header as the brand, outside the photo scroll view.
 struct GalleryFilterBar: View {
+    static let minimumHeight: CGFloat = 56
+
     @EnvironmentObject private var store: GalleryStore
     let onSelect: (GalleryFilter) -> Void
     @Environment(\.galleryAppearance) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
     @ScaledMetric(relativeTo: .subheadline) private var labelSize: CGFloat = 15
 
-    private var usesGrid: Bool { typeSize >= .xxxLarge }
-    private var solidSurface: Bool { reduceTransparency || contrast == .increased }
+    private var selection: Binding<GalleryFilter> {
+        Binding(get: { store.filter }, set: { onSelect($0) })
+    }
+
+    private var softensSegmentedTrack: Bool {
+        if #available(iOS 26.0, *), !reduceTransparency, contrast != .increased {
+            return true
+        }
+        return false
+    }
 
     var body: some View {
         Group {
-            if usesGrid {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
-                    ForEach(GalleryFilter.allCases) { categoryButton($0) }
-                }
+            if typeSize >= .xxxLarge {
+                accessibleCategories
             } else {
-                categoryButtons
-            }
-        }
-            .padding(4).frame(maxWidth: .infinity).frame(minHeight: 52)
-            .background {
-                if usesGrid { RoundedRectangle(cornerRadius: 22).fill(theme.surface) }
-                else if solidSurface { Capsule().fill(theme.surface) }
-                else { categorySurface }
-            }
-            .accessibilityElement(children: .contain).accessibilityLabel("作品分类")
-    }
-
-    private var categorySurface: some View {
-        Capsule().fill(.ultraThinMaterial)
-            .overlay { Capsule().fill(theme.surface.opacity(0.24)) }
-            .mask {
-                LinearGradient(stops: [
-                    .init(color: .white, location: 0),
-                    .init(color: .white, location: 0.58),
-                    .init(color: .white.opacity(0.52), location: 0.78),
-                    .init(color: .clear, location: 1)
-                ], startPoint: .top, endPoint: .bottom)
-            }
-            .allowsHitTesting(false)
-    }
-
-    private var categoryButtons: some View {
-        HStack(spacing: 0) {
-            ForEach(GalleryFilter.allCases) { categoryButton($0) }
-        }
-        .background {
-            CategorySelectionIndicator(
-                selectedIndex: GalleryFilter.allCases.firstIndex(of: store.filter) ?? 0,
-                count: GalleryFilter.allCases.count,
-                reduceMotion: reduceMotion,
-                translucent: !solidSurface,
-                tint: solidSurface ? theme.selectionFill : theme.accent
-            )
-        }
-    }
-
-    private func categoryButton(_ filter: GalleryFilter) -> some View {
-        let selected = store.filter == filter
-        let selectedInk = solidSurface || usesGrid ? theme.selectionForeground : theme.ink
-        return Button { onSelect(filter) } label: {
-            Text(filter.rawValue)
-                .font(.system(size: labelSize, weight: selected ? .semibold : .medium))
-                .lineLimit(usesGrid ? 2 : 1)
-                .padding(.vertical, usesGrid ? 4 : 0)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .foregroundStyle(selected ? selectedInk : theme.ink.opacity(solidSurface ? 1 : 0.80))
-                .offset(y: !usesGrid && !reduceMotion && selected && filter != .film ? -1 : 0)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.35), value: selected)
-                .background {
-                    if usesGrid && selected { Capsule().fill(theme.selectionFill) }
+                Picker("作品分类", selection: selection) {
+                    ForEach(GalleryFilter.allCases) { filter in
+                        if let image = Self.segmentImages[filter] {
+                            Image(uiImage: image)
+                                .renderingMode(.template)
+                                .accessibilityLabel(Text(filter.rawValue))
+                                .tag(filter)
+                        } else {
+                            Text(filter.rawValue).tag(filter)
+                        }
+                    }
                 }
-                .contentShape(Capsule())
+                .pickerStyle(.segmented)
+                .controlSize(.large)
+                // Bring the neutral track toward the page tone while retaining contrast at either end.
+                .contrast(softensSegmentedTrack ? 1.12 : 1)
+                .opacity(softensSegmentedTrack ? 0.88 : 1)
+            }
         }
-        .buttonStyle(CategoryPressStyle())
-        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .frame(maxWidth: .infinity, minHeight: Self.minimumHeight)
     }
-}
 
-private struct CategoryPressStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    // System pickers accept one image per segment. Compose the symbol and caption
+    // into that image so iOS still owns the whole selected capsule and drag.
+    private static let segmentImages: [GalleryFilter: UIImage] = {
+        var images: [GalleryFilter: UIImage] = [:]
+        for filter in GalleryFilter.allCases {
+            let renderer = ImageRenderer(content: SegmentArtwork(filter: filter))
+            renderer.scale = 3
+            if let image = renderer.uiImage {
+                let segmentImage = image.withRenderingMode(.alwaysTemplate)
+                segmentImage.accessibilityLabel = filter.rawValue
+                images[filter] = segmentImage
+            }
+        }
+        return images
+    }()
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
+    private struct SegmentArtwork: View {
+        let filter: GalleryFilter
+
+        var body: some View {
+            VStack(spacing: 3) {
+                Image(systemName: symbol(for: filter))
+                    .font(.system(size: 17, weight: .medium))
+                    .frame(height: 18)
+                Text(filter.rawValue)
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .foregroundStyle(.black)
+        }
+    }
+
+    private static func symbol(for filter: GalleryFilter) -> String {
+        switch filter {
+        case .latest: "clock"
+        case .random: "shuffle"
+        case .nearby: "location"
+        case .far: "globe.asia.australia"
+        case .film: "film"
+        }
+    }
+
+    private var accessibleCategories: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 3), spacing: 4) {
+            ForEach(GalleryFilter.allCases) { filter in
+                let selected = store.filter == filter
+                Button { onSelect(filter) } label: {
+                    Label(filter.rawValue, systemImage: Self.symbol(for: filter))
+                        .font(.system(size: labelSize, weight: selected ? .semibold : .medium))
+                        .lineLimit(2)
+                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(selected ? theme.selectionForeground : theme.ink)
+                        .background {
+                            if selected { Capsule().fill(theme.selectionFill) }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? [.isSelected] : [])
+            }
+        }
+        .padding(4)
+        .background(theme.surface, in: RoundedRectangle(cornerRadius: 22))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("作品分类")
     }
 }

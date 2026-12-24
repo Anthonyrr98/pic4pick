@@ -2,6 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build/checks
+swiftc -O Sources/Pic4Pick/WelcomeParticles.swift Tests/WelcomeParticleChecks.swift -o .build/checks/welcome-particles
+.build/checks/welcome-particles
+swiftc Sources/Pic4Pick/Photo.swift Sources/Pic4Pick/WelcomePhoto.swift Tests/WelcomePhotoChecks.swift -o .build/checks/welcome-photo
+.build/checks/welcome-photo
 swiftc Sources/Pic4Pick/DiskImageCache.swift Tests/DiskImageCacheChecks.swift -o .build/checks/disk-image-cache-checks
 .build/checks/disk-image-cache-checks
 swiftc Sources/Pic4Pick/Photo.swift Tests/PhotoChecks.swift -o .build/checks/photo-checks
@@ -22,8 +26,6 @@ swiftc Sources/Pic4Pick/SpatialMath.swift Sources/Pic4Pick/SpatialDepthPrefetch.
 .build/checks/spatial-checks
 swiftc Sources/Pic4Pick/FilmDevelopmentHistory.swift Tests/FilmDevelopmentChecks.swift -o .build/checks/film-development-checks
 .build/checks/film-development-checks
-swiftc Sources/Pic4Pick/CategoryIndicatorLayout.swift Tests/CategoryIndicatorChecks.swift -o .build/checks/category-indicator-checks
-.build/checks/category-indicator-checks
 swiftc Sources/Pic4Pick/DisplayRefreshPolicy.swift Tests/CategoryRefreshChecks.swift -o .build/checks/category-refresh-checks
 .build/checks/category-refresh-checks
 python3 scripts/check-display-config.py

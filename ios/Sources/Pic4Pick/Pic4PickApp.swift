@@ -10,11 +10,21 @@ enum Palette {
 struct Pic4PickApp: App {
     @StateObject private var store = GalleryStore()
     @StateObject private var location = LocationStore()
+    @State private var showingWelcome = true
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            ZStack {
+                RootView(showingWelcome: showingWelcome)
+                    .allowsHitTesting(!showingWelcome)
+                    .accessibilityHidden(showingWelcome)
+                if showingWelcome {
+                    WelcomeView { showingWelcome = false }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .ignoresSafeArea()
+                }
+            }
                 .background { AppRefreshPreference().allowsHitTesting(false).accessibilityHidden(true) }
                 .environmentObject(store).environmentObject(location)
                 .task(id: phase) {
@@ -32,66 +42,54 @@ struct Pic4PickApp: App {
 }
 
 struct RootView: View {
+    let showingWelcome: Bool
     @EnvironmentObject private var store: GalleryStore
     @Environment(\.scenePhase) private var scenePhase
-    @State private var selectedTab = 0
+    @State private var selectedTab = AppSection.gallery.rawValue
     @State private var keyboardVisible = false
     @State private var selectedCollection: DiscoveryCollection?
-    @State private var hasMountedExplore = false
     @State private var hasOpenedExplore = false
-    @State private var skipExplorePreload = false
-    private var theme: GalleryAppearance { selectedTab == 0 && store.filter == .film ? .dark : .paper }
-    private var canPreloadExplore: Bool {
-        scenePhase == .active && !store.loading && !keyboardVisible && !hasMountedExplore && !skipExplorePreload
+    private var theme: GalleryAppearance {
+        selectedTab == AppSection.gallery.rawValue && store.filter == .film ? .dark : .paper
     }
-    private var navigationSelection: Binding<Int> {
-        Binding(get: { selectedTab }, set: { destination in
-            if destination == AppSection.explore.rawValue {
-                if selectedTab != destination { GalleryMetrics.event("ExploreSelected") }
-                hasMountedExplore = true
-                hasOpenedExplore = true
-            }
-            selectedTab = destination
-        })
+    private var canPrepareMapDocument: Bool {
+        !showingWelcome && scenePhase == .active && !store.loading && !keyboardVisible && !hasOpenedExplore
     }
     var body: some View {
-        ZStack {
-            GalleryView(selectedTab: $selectedTab)
-                .modifier(AppPageLayer(active: selectedTab == AppSection.gallery.rawValue))
-            Group {
-                if hasMountedExplore {
-                    ExploreView(selectedTab: $selectedTab, preloading: !hasOpenedExplore, selectedCollection: $selectedCollection)
-                } else { Color.clear }
-            }
-            .modifier(AppPageLayer(active: selectedTab == AppSection.explore.rawValue, fades: true))
-        }
-        .background(theme.background.ignoresSafeArea())
-        .overlay(alignment: .bottom) {
-            if !keyboardVisible {
-                FloatingBottomNavigation(selectedTab: navigationSelection)
-                    .padding(.bottom, CGFloat(BottomNavigationMetrics.bottomPadding))
-            }
+        TabView(selection: $selectedTab) {
+            GalleryView(selectedTab: $selectedTab, keyboardVisible: keyboardVisible)
+                .toolbar(keyboardVisible ? .hidden : .automatic, for: .tabBar)
+                .tabItem { Label(AppSection.gallery.title, systemImage: AppSection.gallery.symbol) }
+                .tag(AppSection.gallery.rawValue)
+
+            ExploreView(selectedTab: $selectedTab, selectedCollection: $selectedCollection)
+                .toolbar(keyboardVisible ? .hidden : .automatic, for: .tabBar)
+                .tabItem { Label(AppSection.explore.title, systemImage: AppSection.explore.symbol) }
+                .tag(AppSection.explore.rawValue)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardVisible = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardVisible = false }
-        .task(id: canPreloadExplore) {
-            guard canPreloadExplore else { return }
+        .onChange(of: selectedTab) { _, tab in
+            if tab == AppSection.explore.rawValue {
+                hasOpenedExplore = true
+                GalleryMetrics.event("ExploreSelected")
+            }
+        }
+        .task(id: canPrepareMapDocument) {
+            guard canPrepareMapDocument else { return }
             try? await Task.sleep(for: .seconds(1))
             let power = ProcessInfo.processInfo
-            guard !Task.isCancelled, canPreloadExplore, !power.isLowPowerModeEnabled,
+            guard !Task.isCancelled, canPrepareMapDocument, !power.isLowPowerModeEnabled,
                   power.thermalState != .serious, power.thermalState != .critical else { return }
-            GalleryMetrics.event("ExplorePreload")
-            hasMountedExplore = true
+            await WebsiteMap.prepareDocument()
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             WebsiteMap.clearCachedPhotoMap()
-            if !hasOpenedExplore {
-                skipExplorePreload = true
-                hasMountedExplore = false
-            }
         }
-        .environment(\.galleryAppearance, theme).tint(theme.accent).preferredColorScheme(theme == .dark ? .dark : .light)
-        .modifier(GalleryNoticePresenter(active: selectedCollection == nil))
+        .environment(\.galleryAppearance, theme).tint(theme.accent)
+        .environment(\.colorScheme, theme == .dark ? .dark : .light)
+        .preferredColorScheme(showingWelcome || theme == .dark ? .dark : .light)
+        .modifier(GalleryNoticePresenter(active: !showingWelcome && selectedCollection == nil))
     }
 }
 
@@ -128,9 +126,12 @@ struct GalleryNoticePresenter: ViewModifier {
 
 struct GalleryView: View {
     var selectedTab: Binding<Int> = .constant(0)
+    var keyboardVisible = false
     @EnvironmentObject private var store: GalleryStore
     @EnvironmentObject private var location: LocationStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var displayedCount = 12
     @State private var headerHeight: CGFloat = 128
@@ -146,12 +147,16 @@ struct GalleryView: View {
     private var filmMode: Bool { !favoritesOnly && store.filter == .film }
     private var searchVisible: Bool { showingSearch || !store.search.isEmpty }
     private var activeTheme: GalleryAppearance { filmMode ? .dark : .paper }
+    private var drawsUnderTabBar: Bool {
+        if #available(iOS 26.0, *) { return !favoritesOnly }
+        return false
+    }
 
     var body: some View {
         let photos = photos
         NavigationStack {
             GeometryReader { geometry in
-                galleryViewport(photos: photos, topSafeArea: geometry.safeAreaInsets.top)
+                galleryViewport(photos: photos, safeAreaInsets: geometry.safeAreaInsets)
             }
             .background { GalleryBackdrop(photo: photos.first, film: filmMode) }
             .navigationTitle(favoritesOnly ? "我的收藏" : "")
@@ -181,27 +186,27 @@ struct GalleryView: View {
         .foregroundStyle(activeTheme.ink)
     }
 
-    private func galleryViewport(photos: [Photo], topSafeArea: CGFloat) -> some View {
+    private func galleryViewport(photos: [Photo], safeAreaInsets: EdgeInsets) -> some View {
         let topInset = favoritesOnly ? 0 : headerHeight
+        let topSafeArea = safeAreaInsets.top
+        // The last row still scrolls clear of the bar when the photos draw behind it.
+        let bottomInset = drawsUnderTabBar && !keyboardVisible ? safeAreaInsets.bottom : 0
         return ScrollViewReader { reader in
-            photoPages(currentPhotos: photos, topInset: topInset)
+            photoPages(currentPhotos: photos, topInset: topInset, bottomInset: bottomInset)
+                .ignoresSafeArea(.container, edges: drawsUnderTabBar ? .bottom : [])
                 .onChange(of: searchVisible) { _, visible in
                     if visible { reader.scrollTo(store.filter, anchor: .top) }
                 }
         }
-            .overlay(alignment: .bottom) {
-                if !favoritesOnly && !searchFocused {
-                    GalleryScrollEdgeBlur(edge: .bottom).frame(height: 54)
-                }
-            }
-            .ignoresSafeArea(.container, edges: favoritesOnly ? [] : .bottom)
             .overlay(alignment: .top) {
                 if !favoritesOnly {
-                    let capsuleBottom = topSafeArea + max(0, headerHeight - GalleryPageHeader.bottomPadding)
+                    let categoryBottom = topSafeArea + max(0, headerHeight - GalleryPageHeader.bottomPadding)
                     let fadeHeight = searchVisible ? GalleryPageHeader.bottomPadding : 32
-                    let height = capsuleBottom + fadeHeight
-                    // Cover the entire category capsule before starting the fade.
-                    GalleryScrollEdgeBlur(edge: .top, fullStrengthFraction: capsuleBottom / height)
+                    let height = categoryBottom + fadeHeight
+                    // Fade behind the segmented picker so it sits on the continuous gallery backdrop.
+                    let fadeStart = reduceTransparency || contrast == .increased
+                        ? categoryBottom : max(topSafeArea, categoryBottom - GalleryFilterBar.minimumHeight)
+                    GalleryScrollEdgeBlur(edge: .top, fullStrengthFraction: fadeStart / height)
                         .frame(height: height)
                         .offset(y: -topSafeArea)
                 }
@@ -216,13 +221,12 @@ struct GalleryView: View {
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
                             if height > 0 { headerHeight = height }
                         }
-                        .contentShape(Rectangle())
-                        .onTapGesture { }
+                        .background { Color.clear.contentShape(Rectangle()).onTapGesture { } }
                 }
             }
     }
 
-    private func photoPages(currentPhotos: [Photo], topInset: CGFloat) -> some View {
+    private func photoPages(currentPhotos: [Photo], topInset: CGFloat, bottomInset: CGFloat) -> some View {
         GeometryReader { geometry in
             let width = geometry.size.width
             let filters = GalleryFilter.allCases
@@ -235,7 +239,8 @@ struct GalleryView: View {
                     let isCurrent = index == current
                     let theme: GalleryAppearance = !favoritesOnly && filter == .film ? .dark : .paper
                     let photos = isCurrent ? currentPhotos : store.displayed(location: location.location, filter: filter)
-                    photoList(filter: filter, photos: photos, isCurrent: isCurrent, width: width, topInset: topInset)
+                    photoList(filter: filter, photos: photos, isCurrent: isCurrent, width: width,
+                        topInset: topInset, bottomInset: bottomInset)
                         .environment(\.galleryAppearance, theme)
                         .foregroundStyle(theme.ink)
                         .background { if theme != activeTheme { theme.background } }
@@ -252,12 +257,14 @@ struct GalleryView: View {
         }
     }
 
-    private func photoList(filter: GalleryFilter, photos: [Photo], isCurrent: Bool, width: CGFloat, topInset: CGFloat) -> some View {
+    @ViewBuilder
+    private func photoList(filter: GalleryFilter, photos: [Photo], isCurrent: Bool, width: CGFloat,
+                           topInset: CGFloat, bottomInset: CGFloat) -> some View {
         let filmMode = !favoritesOnly && filter == .film
         let development: FilmDevelopment = filmMode ? (isCurrent ? .active(developmentID) : .preview) : .none
         let limit = isCurrent ? displayedCount : 12
         let canInteract = isCurrent && swipe == nil
-        return ScrollView(.vertical, showsIndicators: true) {
+        let list = ScrollView(.vertical, showsIndicators: true) {
             VStack(alignment: .leading, spacing: 18) {
                 if searchVisible { searchField(active: isCurrent, filter: filter).id(filter) }
                 if let error = store.error {
@@ -319,7 +326,14 @@ struct GalleryView: View {
         .scrollBounceBehavior(.always, axes: .vertical)
         .contentMargins(.top, topInset, for: .scrollContent)
         .contentMargins(.top, topInset, for: .scrollIndicators)
-        .contentMargins(.bottom, CGFloat(BottomNavigationMetrics.contentClearance), for: .scrollContent)
+        .contentMargins(.bottom, bottomInset + 12, for: .scrollContent)
+        .contentMargins(.bottom, bottomInset, for: .scrollIndicators)
+
+        if #available(iOS 26.0, *), drawsUnderTabBar {
+            list.scrollEdgeEffectStyle(.soft, for: .bottom)
+        } else {
+            list
+        }
     }
 
     private func swipeGesture(width: CGFloat, source: GalleryFilter) -> HorizontalScrollSwipe {
