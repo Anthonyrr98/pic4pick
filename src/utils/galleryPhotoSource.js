@@ -1,5 +1,6 @@
 import { getEnvValue } from './envConfig';
 import { createPublicPhotoSource } from './publicPhotoData';
+import { reconcileWelcomePhotos } from './welcomeCache';
 
 export const PUBLIC_PHOTOS_INVALIDATED_EVENT = 'pic4pick:public-photos-invalidated';
 let activeSource;
@@ -14,7 +15,7 @@ export function getPublicPhotoSource() {
     activeSource?.invalidate({ persist: false });
     let storage;
     try { storage = window.localStorage; } catch { /* Storage may be disabled. */ }
-    activeSource = createPublicPhotoSource({ url, key, storage });
+    activeSource = createPublicPhotoSource({ url, key, storage, onSnapshot: reconcileWelcomePhotos });
     activeUrl = url;
     activeKey = key;
   }

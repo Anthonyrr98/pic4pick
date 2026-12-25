@@ -1,5 +1,6 @@
 import { getPublicPhotoSource } from './galleryPhotoSource';
 import { getApiUrl } from './apiUrl';
+import { readWelcomePhoto, storeWelcomePhoto } from './welcomeCache';
 import { getOriginalMediaUrl, getDirectMediaUrl } from '../../packages/shared/mediaUrls.js';
 
 const CURRENT_BUCKET = 'pic4pick.oss-cn-beijing.aliyuncs.com';
@@ -27,11 +28,10 @@ function imageUrl(src, width, probe = false) {
   return url.href;
 }
 
-export async function loadArtwork(src, signal, probe = false) {
+export async function loadArtwork(src, signal) {
   const image = new Image();
   image.referrerPolicy = 'no-referrer';
-  if (!probe && !src.startsWith('/')) image.crossOrigin = 'anonymous';
-  image.fetchPriority = 'high';
+  image.fetchPriority = signal ? 'low' : 'high';
   const cancel = () => image.removeAttribute('src');
   signal?.throwIfAborted();
   signal?.addEventListener('abort', cancel, { once: true });
@@ -44,27 +44,87 @@ export async function loadArtwork(src, signal, probe = false) {
   }
 }
 
-export async function randomWelcomePhoto(portrait, signal) {
+function matches(image, portrait) {
+  return portrait ? image.height > image.width : image.width > image.height;
+}
+
+async function decodePhoto(blob, portrait, signal) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const image = await loadArtwork(url, signal);
+    return matches(image, portrait) ? image : null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// The current opening only reads local bytes. Never wait for the gallery or
+// replace an image after the visitor has already seen it.
+export async function currentWelcomePhoto(portrait) {
+  const source = getPublicPhotoSource();
+  if (source && document.documentElement.dataset.welcome === 'cached') {
+    let deadline;
+    try {
+      const cached = await Promise.race([
+        readWelcomePhoto(portrait, source.url),
+        new Promise(resolve => { deadline = setTimeout(() => resolve(null), 150); }),
+      ]);
+      if (cached) {
+        const photo = await decodePhoto(cached.blob, portrait);
+        if (photo) return { photo, id: cached.id };
+      }
+    } catch { /* Missing, blocked or damaged cache. */ }
+    finally { clearTimeout(deadline); }
+  }
+  document.documentElement.dataset.welcome = 'mountains';
+  return { photo: await loadArtwork('/welcome-mountains.webp'), id: null };
+}
+
+async function preparePhoto(source, portrait, currentId, signal) {
   // Share the gallery's in-flight, approved and visible list. The list has no
   // dimensions, so sample tiny previews without loading full photos to guess.
-  const result = await getPublicPhotoSource()?.load();
-  const pool = result?.rows.map(photoSource).filter(Boolean) ?? [];
-  const matches = image => portrait ? image.height > image.width : image.width > image.height;
+  const result = await source.load();
+  const pool = result.rows.filter(row => row.id !== currentId && photoSource(row));
   for (let batch = 0; batch < 4 && pool.length; batch++) {
     signal.throwIfAborted();
     const candidates = [];
     while (pool.length && candidates.length < 3) {
-      const [src] = pool.splice(Math.floor(Math.random() * pool.length), 1);
-      candidates.push(src);
+      const [row] = pool.splice(Math.floor(Math.random() * pool.length), 1);
+      candidates.push(row);
     }
-    const choice = await Promise.any(candidates.map(async src => {
-      const preview = await loadArtwork(imageUrl(src, 120, true), signal, true);
-      if (!matches(preview)) throw new Error('Wrong orientation');
-      return src;
+    const choice = await Promise.any(candidates.map(async row => {
+      const preview = await loadArtwork(imageUrl(photoSource(row), 120, true), signal);
+      if (!matches(preview, portrait)) throw new Error('Wrong orientation');
+      return row;
     })).catch(() => null);
     if (!choice) continue;
-    const photo = await loadArtwork(imageUrl(choice, portrait ? 1080 : 1800), signal);
-    if (matches(photo)) return photo;
+    let blob;
+    try {
+      const response = await fetch(imageUrl(photoSource(choice), portrait ? 1080 : 1800), {
+        signal, credentials: 'omit', priority: 'low', referrerPolicy: 'no-referrer',
+      });
+      if (!response.ok) continue;
+      blob = await response.blob();
+      if (!await decodePhoto(blob, portrait, signal)) continue;
+    } catch {
+      signal.throwIfAborted();
+      continue;
+    }
+    await storeWelcomePhoto(portrait, source, choice, blob);
+    return;
   }
-  throw new Error('No matching welcome photo');
+}
+
+// This work belongs to the page, so it can finish after the intro unmounts.
+export async function prepareNextWelcomePhoto(portrait, currentId) {
+  const source = getPublicPhotoSource();
+  if (!source || !window.indexedDB) return;
+  const request = new AbortController();
+  const deadline = setTimeout(() => request.abort(), 15000);
+  try {
+    await preparePhoto(source, portrait, currentId, request.signal);
+  } finally {
+    clearTimeout(deadline);
+    request.abort();
+  }
 }

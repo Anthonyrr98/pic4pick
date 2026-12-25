@@ -132,8 +132,9 @@ try {
       const ctx = canvas.getContext('2d');
       const [r,g,b,a] = ctx.getImageData(0, 0, 1, 1).data;
       return canvas.clientWidth === innerWidth && canvas.clientHeight === innerHeight &&
-        a === 255 && g > b && b > r;
-    }), 'The landscape photo fills the desktop viewport, including the scrollbar gutter');
+        a === 255 && b > g && g > r && document.documentElement.dataset.welcome === 'mountains';
+    }), 'The first visit stays on the mountains, including the scrollbar gutter');
+    await initial.page.waitForFunction(()=>localStorage.getItem('pic4pick_welcome_landscape'));
     assert.equal(await initial.page.locator('.app-intro').evaluate(el=>getComputedStyle(el).opacity),'1','Intro waits for the lazy page instead of revealing a blank route');
     await initial.page.evaluate(()=>{
       const cover = document.querySelector('.app-intro');
@@ -167,12 +168,15 @@ try {
       'The header starts entering under the cover, without a second fade from zero');
     await initial.page.locator('.photo-card').first().waitFor();
     await initial.page.waitForFunction(()=>document.querySelector('.app-header').style.opacity==='');
+    // The prepared photo must play even when the new list is still unavailable.
+    await initial.page.route('**/rest/v1/photos?**',route=>route.abort());
+    await initial.page.route('https://entry-images.invalid/**',route=>route.abort());
     await initial.page.reload({waitUntil:'domcontentloaded'});
     await initial.page.waitForFunction(()=>{
       const canvas=document.querySelector('canvas.app-intro');
       if (!canvas) return false;
       const [r,g,b,a]=canvas.getContext('2d').getImageData(0,0,1,1).data;
-      return a===255 && g>b && b>r;
+      return a===255 && g>b && b>r && document.documentElement.dataset.welcome==='cached';
     },undefined,{timeout:5000});
     await initial.page.locator('canvas.app-intro.is-revealing').waitFor();
     await initial.page.locator('.app-intro').waitFor({state:'detached'});
@@ -222,11 +226,52 @@ try {
       });
       const [red,green,blue]=await page.locator('canvas.app-intro').evaluate(el=>
         [...el.getContext('2d').getImageData(0,0,1,1).data]);
-      if (offline) assert.ok(blue>green && green>red,'Failed photos fall back to the snowy mountains');
-      else assert.ok(red>green && red>blue,'Portrait screens can select a vertical film photo');
+      assert.ok(blue>green && green>red,'A new mobile visitor sees the mountains immediately');
       await page.locator('.app-intro').waitFor({state:'detached'});
+      if (!offline) await page.waitForFunction(()=>localStorage.getItem('pic4pick_welcome_portrait'));
+      await page.reload({waitUntil:'domcontentloaded'});
+      await page.waitForFunction(offline=>{
+        const canvas=document.querySelector('canvas.app-intro');
+        if (!canvas) return false;
+        const [r,g,b,a]=canvas.getContext('2d').getImageData(0,0,1,1).data;
+        return a===255 && (offline ? b>g && g>r : r>g && r>b);
+      },offline,{timeout:5000});
+      await page.locator('.app-intro').waitFor({state:'detached'});
+      if (!offline) {
+        await page.evaluate(async () => {
+          const { invalidatePublicPhotoCache } = await import('/src/utils/galleryPhotoSource.js');
+          invalidatePublicPhotoCache();
+        });
+        assert.equal(await page.evaluate(()=>localStorage.getItem('pic4pick_welcome_portrait')),null,
+          'An admin update invalidates the prepared opening photo');
+      }
     } finally {await context.close()}
   }
+
+  // A slow first visit must complete the entire snow scene before the gallery
+  // responds. Once it responds, preparation continues with the canvas unmounted.
+  const slow=await setup();
+  let sendPhotos;
+  const pendingPhotos=new Promise(resolve=>{sendPhotos=resolve});
+  await slow.page.route('**/rest/v1/photos?**',async route=>{
+    await pendingPhotos;
+    await route.fulfill({json:photos});
+  });
+  try {
+    await slow.page.goto(baseUrl,{waitUntil:'domcontentloaded'});
+    await slow.page.locator('canvas.app-intro').waitFor();
+    assert.ok(await slow.page.locator('canvas.app-intro').evaluate(el=>
+      getComputedStyle(el).backgroundImage.includes('welcome-mountains.webp')));
+    await slow.page.locator('canvas.app-intro.is-revealing').waitFor({timeout:3000});
+    await slow.page.locator('.app-intro').waitFor({state:'detached'});
+    assert.equal(await slow.page.evaluate(()=>localStorage.getItem('pic4pick_welcome_landscape')),null);
+    sendPhotos();
+    await slow.page.waitForFunction(()=>localStorage.getItem('pic4pick_welcome_landscape'));
+    // A removed photo must no longer be offered on subsequent openings.
+    await slow.page.route('**/rest/v1/photos?**',route=>route.fulfill({json:[]}));
+    await slow.page.reload({waitUntil:'domcontentloaded'});
+    await slow.page.waitForFunction(()=>!localStorage.getItem('pic4pick_welcome_landscape'));
+  } finally {sendPhotos();await slow.context.close()}
 
   const changing=await setup();
   let releaseChanging;

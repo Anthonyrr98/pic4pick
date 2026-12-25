@@ -100,10 +100,6 @@ main {
   touch-action: none;
 }
 
-.app-intro:not(.is-revealing) {
-  background: linear-gradient(165deg, #052c4a, #205179 56%, #0b2439);
-}
-
 html:has(.app-intro) {
   overflow: hidden;
   scrollbar-gutter: auto;

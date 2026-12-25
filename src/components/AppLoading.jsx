@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { INTRO_MOTION } from '../constants/motionPresets';
 import { CELL, createWelcomeParticles } from '../utils/welcomeParticles';
-import { loadArtwork, randomWelcomePhoto } from '../utils/welcomePhoto';
+import { currentWelcomePhoto, loadArtwork, prepareNextWelcomePhoto } from '../utils/welcomePhoto';
 
 export function AppLoading() {
   return (
@@ -31,7 +31,6 @@ function preparePoster(canvas, photo, wordmark, fallback) {
   ctx.globalCompositeOperation = 'source-in';
   ctx.fillStyle = '#fff';
   ctx.fillRect(0, 0, w, h);
-  if (!photo) return;
   ctx.globalCompositeOperation = 'destination-over';
   if (landscape) {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
@@ -59,6 +58,7 @@ function preparePoster(canvas, photo, wordmark, fallback) {
 
 export function AppIntro({ reveal, onPlayed, onComplete }) {
   const canvas = useRef(null);
+  const artwork = useRef(null);
   const draw = useRef(null);
   const progress = useRef(0);
 
@@ -71,27 +71,16 @@ export function AppIntro({ reveal, onPlayed, onComplete }) {
     let observer;
     // An unavailable image or canvas must never trap visitors on the cover.
     let timer = setTimeout(onComplete, 5000);
-    const request = new AbortController();
-    let deadline;
-    const timeout = new Promise(resolve => {
-      deadline = setTimeout(() => { request.abort(); resolve(null); }, 3000);
-    });
     const portrait = element.clientHeight > element.clientWidth;
-    const choice = Promise.race([randomWelcomePhoto(portrait, request.signal).catch(() => null), timeout]);
-    loadArtwork('/loa-loading.webp')
-      .then(async wordmark => {
+    artwork.current ??= Promise.all([loadArtwork('/loa-loading.webp'), currentWelcomePhoto(portrait)]);
+    artwork.current
+      .then(([wordmark, { photo, id }]) => {
         if (disposed) return;
-        if (element.clientWidth && element.clientHeight) preparePoster(element, null, wordmark);
-        const selected = await choice;
-        clearTimeout(deadline);
-        request.abort();
-        if (disposed) return;
-        const photo = selected ?? await loadArtwork('/welcome-mountains.webp');
-        if (disposed) return;
+        prepareNextWelcomePhoto(portrait, id).catch(() => {});
         observer = new ResizeObserver(() => {
           if (disposed || !element.clientWidth || !element.clientHeight) return;
           try {
-            const paint = preparePoster(element, photo, wordmark, !selected);
+            const paint = preparePoster(element, photo, wordmark, id === null);
             if (!draw.current) {
               clearTimeout(timer);
               timer = setTimeout(onPlayed, INTRO_MOTION.hold * 1000);
@@ -107,8 +96,6 @@ export function AppIntro({ reveal, onPlayed, onComplete }) {
       .catch(() => { if (!disposed) onComplete(); });
     return () => {
       disposed = true;
-      request.abort();
-      clearTimeout(deadline);
       clearTimeout(timer);
       observer?.disconnect();
       preference.removeEventListener('change', stopMotion);

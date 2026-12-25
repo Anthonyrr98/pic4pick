@@ -13,7 +13,7 @@ const validRows = rows => Array.isArray(rows) && rows.every(row => row &&
 const isPublic = row => row.status === 'approved' && row.hidden === false;
 
 // Cache metadata only. Requests use the public key and the existing anonymous RLS policy.
-export function createPublicPhotoSource({ url, key, storage, fetcher = fetch, now = Date.now,
+export function createPublicPhotoSource({ url, key, storage, onSnapshot, fetcher = fetch, now = Date.now,
   timeoutMs = REQUEST_TIMEOUT_MS }) {
   const source = url.replace(/\/+$/, '');
   let memory = null;
@@ -124,6 +124,7 @@ export function createPublicPhotoSource({ url, key, storage, fetcher = fetch, no
         }
         memory = { version: 1, source, fetchedAt: now(), rows };
         saveCache(memory);
+        onSnapshot?.(memory);
         return memory;
       } catch (error) {
         if (requestController.signal.aborted && requestGeneration === generation) {
@@ -147,9 +148,10 @@ export function createPublicPhotoSource({ url, key, storage, fetcher = fetch, no
     memory = null;
     likesDuringLoad.clear();
     if (persist) {
+      onSnapshot?.(null);
       try { storage?.removeItem(PUBLIC_PHOTO_CACHE_KEY); } catch { /* Optional cache. */ }
     }
   };
 
-  return { readCache, load, invalidate, confirmLikes };
+  return { url: source, readCache, load, invalidate, confirmLikes };
 }
